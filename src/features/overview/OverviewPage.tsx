@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  Building2,
   CalendarClock,
   CheckCircle2,
   Compass,
@@ -17,6 +18,7 @@ import { classifyAqi, getAqiScaleShortLabel } from '@/calculations/aqi-scales';
 import { DATA_ATTRIBUTION } from '@/lib/constants';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
+import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
 import { queryKeys } from '@/services/queryKeys';
 import type { SelectedLocation } from '@/types';
 import {
@@ -34,11 +36,16 @@ import {
 } from '@/components/ui';
 
 const PRESET_CITIES = [
+  { name: 'Kolkata', region: 'West Bengal, India', lat: 22.5726, lon: 88.3639, timezone: 'Asia/Kolkata' },
   { name: 'New Delhi', region: 'India (Smog Belt)', lat: 28.6139, lon: 77.209, timezone: 'Asia/Kolkata' },
   { name: 'London', region: 'United Kingdom', lat: 51.5074, lon: -0.1278, timezone: 'Europe/London' },
   { name: 'Paris', region: 'France', lat: 48.8566, lon: 2.3522, timezone: 'Europe/Paris' },
   { name: 'New York', region: 'United States', lat: 40.7128, lon: -74.006, timezone: 'America/New_York' },
 ];
+
+function isIndianCoordinates(lat: number, lon: number): boolean {
+  return lat >= 6.5 && lat <= 37.5 && lon >= 68.0 && lon <= 97.5;
+}
 
 export function OverviewPage() {
   const { location, setLocation, household, consent } = useAppState();
@@ -87,6 +94,28 @@ export function OverviewPage() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
+
+  const { data: cpcbData } = useQuery({
+    queryKey: location
+      ? queryKeys.cpcbStations(location.name, location.latitude, location.longitude)
+      : ['cpcb-stations', 'none'],
+    queryFn: ({ signal }) =>
+      location
+        ? fetchCpcbStations(
+            {
+              city: location.name,
+              latitude: location.latitude,
+              longitude: location.longitude,
+              radiusKm: 70,
+            },
+            signal
+          )
+        : Promise.reject(new Error('No location')),
+    enabled: Boolean(location && isIndia),
+    staleTime: 5 * 60 * 1000,
+  });
+
   const handleSelectPreset = (preset: typeof PRESET_CITIES[number]) => {
     const loc: SelectedLocation = {
       name: preset.name,
@@ -113,6 +142,8 @@ export function OverviewPage() {
   }
 
   const classification = classifyAqi(activeAqiValue, household.preferredAqiScale);
+  const stations = cpcbData?.stations || [];
+  const nearestStation = stations.length > 0 ? stations[0] : null;
 
   return (
     <div className="space-y-6">
@@ -150,6 +181,11 @@ export function OverviewPage() {
                   <AqiBadge severity={classification.tone}>
                     {getAqiScaleShortLabel(household.preferredAqiScale)}: {classification.category}
                   </AqiBadge>
+                  {nearestStation && (
+                    <Badge tone="emerald" className="text-[11px]">
+                      {stations.length} CPCB Ground Stations
+                    </Badge>
+                  )}
                 </div>
                 <CardTitle className="text-xl">Urban Air Quality Command Center</CardTitle>
                 <CardDescription>
@@ -176,7 +212,7 @@ export function OverviewPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-[var(--border-subtle)]">
                   <div>
                     <span className="text-xs font-mono text-slate-500 uppercase tracking-wider block">
-                      Current {classification.scaleLabel}
+                      Current {classification.scaleLabel} (CAMS Regional Model)
                     </span>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-4xl font-black text-slate-900 dark:text-slate-100">
@@ -199,6 +235,32 @@ export function OverviewPage() {
                     <ArrowRight className="h-4 w-4 ml-1" />
                   </Link>
                 </div>
+
+                {/* Ground Station Telemetry Callout (if active Indian city) */}
+                {nearestStation && (
+                  <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          Nearest CPCB Ground Station: {nearestStation.stationName}
+                        </span>
+                        {nearestStation.distanceKm !== null && (
+                          <span className="text-slate-500 ml-1">({nearestStation.distanceKm} km away)</span>
+                        )}
+                        <span className="text-slate-500 block text-[11px]">
+                          Updated: {nearestStation.lastUpdate} &bull; {nearestStation.pollutants.length} live sensors active
+                        </span>
+                      </div>
+                    </div>
+                    <Link
+                      to="/air-quality"
+                      className="font-semibold text-teal-700 dark:text-teal-300 hover:underline shrink-0"
+                    >
+                      View all {stations.length} stations &rarr;
+                    </Link>
+                  </div>
+                )}
 
                 {/* Key Pollutant Snapshot */}
                 {aqiData && (
@@ -373,15 +435,15 @@ export function OverviewPage() {
           <CardContent className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-              <span>Three distinct AQI standards: US EPA, European EEA &amp; Indian CPCB</span>
+              <span>Official CPCB station telemetry &amp; Copernicus CAMS models separated</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-              <span>Real Open-Meteo &amp; CAMS API pipelines — no synthetic fallbacks</span>
+              <span>Strict 16-hour CPCB data completeness requirement enforced</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-              <span>Full temporal data validation and 16-hour CPCB validity rules</span>
+              <span>Zero fabricated readings, synthetic fallbacks, or key leakage</span>
             </div>
           </CardContent>
         </Card>

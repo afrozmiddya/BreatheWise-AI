@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import geocodeHandler from './api/geocode';
 import airQualityHandler from './api/air-quality';
 import weatherHandler from './api/weather';
+import cpcbAirQualityHandler from './api/cpcb-air-quality';
 
 /**
  * Custom Vite Plugin for local serverless function development.
@@ -22,6 +23,7 @@ function devApiServerPlugin(): Plugin {
     '/api/geocode': geocodeHandler,
     '/api/air-quality': airQualityHandler,
     '/api/weather': weatherHandler,
+    '/api/cpcb-air-quality': cpcbAirQualityHandler,
   };
 
   return {

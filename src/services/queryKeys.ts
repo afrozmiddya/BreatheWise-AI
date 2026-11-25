@@ -4,4 +4,6 @@ export const queryKeys = {
     ['air-quality', Number(lat.toFixed(4)), Number(lon.toFixed(4)), timezone] as const,
   weather: (lat: number, lon: number, timezone: string) =>
     ['weather', Number(lat.toFixed(4)), Number(lon.toFixed(4)), timezone] as const,
+  cpcbStations: (city?: string, lat?: number, lon?: number) =>
+    ['cpcb-stations', city || 'all', lat ? Number(lat.toFixed(3)) : 'none', lon ? Number(lon.toFixed(3)) : 'none'] as const,
 };
