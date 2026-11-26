@@ -25,4 +25,16 @@ describe('TanStack Query Keys Uniqueness', () => {
     const b = queryKeys.airQuality(22.57262, 88.36392, 'Asia/Kolkata', 3);
     expect(a).toEqual(b);
   });
+
+  it('normalizes canonical geocode keys so identical queries share cache entries', () => {
+    const a = queryKeys.geocode('  Kolkata ');
+    const b = queryKeys.geocode('kolkata');
+    expect(a).toEqual(['geocode', 'kolkata']);
+    expect(a).toEqual(b);
+  });
+
+  it('keeps distinct geocode search queries separate', () => {
+    expect(queryKeys.geocode('Kolkata')).not.toEqual(queryKeys.geocode('Delhi'));
+    expect(queryKeys.geocode('')).toEqual(['geocode', '']);
+  });
 });

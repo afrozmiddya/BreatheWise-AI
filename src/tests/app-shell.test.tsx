@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -37,14 +37,16 @@ describe('AppShell & Navigation', () => {
     renderApp('/');
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Overview');
-    expect(screen.getByText('No active location configured')).toBeInTheDocument();
+    expect(await screen.findByText('No active location configured')).toBeInTheDocument();
     expect(screen.getByText('No location set')).toBeInTheDocument();
 
     const nav = screen.getByRole('complementary', { name: 'Primary navigation' });
     await user.click(within(nav).getByRole('link', { name: 'Settings' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Settings');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Settings');
+    });
 
-    await user.click(screen.getByRole('button', { name: /European EEA AQI/i }));
+    await user.click(await screen.findByRole('button', { name: /European EEA AQI/i }));
     expect(screen.getByLabelText('Active AQI scale setting')).toHaveTextContent('EU AQI');
   });
 
@@ -52,7 +54,7 @@ describe('AppShell & Navigation', () => {
     const user = userEvent.setup();
     renderApp('/settings');
 
-    await user.click(screen.getByRole('button', { name: /European EEA AQI/i }));
+    await user.click(await screen.findByRole('button', { name: /European EEA AQI/i }));
     expect(window.localStorage.getItem('breathewise:household:v1')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: /Enable local preference saving/i }));
@@ -81,6 +83,8 @@ describe('AppShell & Navigation', () => {
     expect(dialog).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('link', { name: 'SmartDay Planner' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('SmartDay Planner');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('SmartDay Planner');
+    });
   });
 });

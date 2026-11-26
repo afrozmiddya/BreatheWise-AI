@@ -20,7 +20,8 @@ import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
 import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
 import { queryKeys } from '@/services/queryKeys';
-import type { SelectedLocation } from '@/types';
+import type { AqiScale, AirQualitySnapshot, SelectedLocation } from '@/types';
+import type { CpcbStationDetail } from '@/services/cpcb/cpcb.service';
 import {
   AqiBadge,
   Badge,
@@ -45,6 +46,74 @@ const PRESET_CITIES = [
 
 function isIndianCoordinates(lat: number, lon: number): boolean {
   return lat >= 6.5 && lat <= 37.5 && lon >= 68.0 && lon <= 97.5;
+}
+
+export interface OverviewAqiDisplay {
+  value: number | null;
+  sourceLabel: string;
+  isIndicativeHourly: boolean;
+  officialAqiNote: string | null;
+}
+
+/**
+ * Resolves the primary AQI value and honest provenance label for OverviewPage
+ * without ever mixing CPCB ground-station snapshots with CAMS model estimates
+ * or labeling 1-hour indicative sub-indices as official 24-hour CPCB AQI.
+ */
+export function resolveOverviewAqiDisplay(
+  scale: AqiScale,
+  aqiData: AirQualitySnapshot | undefined,
+  nearestStation: CpcbStationDetail | null,
+  isIndia: boolean
+): OverviewAqiDisplay {
+  if (scale === 'us_aqi') {
+    return {
+      value: aqiData?.usAqi ?? null,
+      sourceLabel: 'CAMS Regional Model',
+      isIndicativeHourly: false,
+      officialAqiNote: null,
+    };
+  }
+
+  if (scale === 'european_aqi') {
+    return {
+      value: aqiData?.europeanAqi ?? null,
+      sourceLabel: 'CAMS Regional Model',
+      isIndicativeHourly: false,
+      officialAqiNote: null,
+    };
+  }
+
+  // Indian CPCB NAQI scale: strictly use CPCB ground-station data, never CAMS US/EU AQI
+  if (nearestStation?.officialAqi !== null && nearestStation?.officialAqi !== undefined) {
+    return {
+      value: nearestStation.officialAqi,
+      sourceLabel: `CPCB Ground Station — ${nearestStation.stationName} (Official 24h AQI)`,
+      isIndicativeHourly: false,
+      officialAqiNote: null,
+    };
+  }
+
+  if (
+    nearestStation?.indicativeHourlyAqi !== null &&
+    nearestStation?.indicativeHourlyAqi !== undefined
+  ) {
+    return {
+      value: nearestStation.indicativeHourlyAqi,
+      sourceLabel: `Indicative 1-Hour Snapshot — ${nearestStation.stationName} (Not Official 24h AQI)`,
+      isIndicativeHourly: true,
+      officialAqiNote: nearestStation.officialAqiNote,
+    };
+  }
+
+  return {
+    value: null,
+    sourceLabel: isIndia
+      ? 'CPCB Ground Station Unavailable'
+      : 'CPCB Ground Stations (India Only)',
+    isIndicativeHourly: false,
+    officialAqiNote: nearestStation?.officialAqiNote ?? null,
+  };
 }
 
 export function OverviewPage() {
@@ -129,21 +198,16 @@ export function OverviewPage() {
     setLocation(loc);
   };
 
-  // Determine active AQI value
-  let activeAqiValue: number | null = null;
-  if (aqiData) {
-    if (household.preferredAqiScale === 'us_aqi') {
-      activeAqiValue = aqiData.usAqi;
-    } else if (household.preferredAqiScale === 'european_aqi') {
-      activeAqiValue = aqiData.europeanAqi;
-    } else if (household.preferredAqiScale === 'indian_cpcb') {
-      activeAqiValue = aqiData.cpcbStation?.cpcbAqi ?? aqiData.indianCpcbAqi ?? null;
-    }
-  }
-
-  const classification = classifyAqi(activeAqiValue, household.preferredAqiScale);
   const stations = cpcbData?.stations || [];
   const nearestStation = stations.length > 0 ? stations[0] : null;
+  const aqiDisplay = resolveOverviewAqiDisplay(
+    household.preferredAqiScale,
+    aqiData,
+    nearestStation,
+    isIndia
+  );
+  const activeAqiValue = aqiDisplay.value;
+  const classification = classifyAqi(activeAqiValue, household.preferredAqiScale);
 
   return (
     <div className="space-y-6">
@@ -212,7 +276,9 @@ export function OverviewPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-[var(--border-subtle)]">
                   <div>
                     <span className="text-xs font-mono text-slate-500 uppercase tracking-wider block">
-                      Current {classification.scaleLabel} (CAMS Regional Model)
+                      {aqiDisplay.isIndicativeHourly
+                        ? `Indicative 1-Hour ${classification.scaleLabel} (${aqiDisplay.sourceLabel})`
+                        : `Current ${classification.scaleLabel} (${aqiDisplay.sourceLabel})`}
                     </span>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-4xl font-black text-slate-900 dark:text-slate-100">
@@ -225,6 +291,11 @@ export function OverviewPage() {
                     <p className="mt-1 text-xs text-slate-500 max-w-md">
                       {classification.guidance}
                     </p>
+                    {aqiDisplay.officialAqiNote && (
+                      <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400 max-w-md">
+                        {aqiDisplay.officialAqiNote}
+                      </p>
+                    )}
                   </div>
 
                   <Link

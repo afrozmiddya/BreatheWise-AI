@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAppState } from '@/app/providers/AppContext';
 import { DATA_ATTRIBUTION } from '@/lib/constants';
 import { searchLocations } from '@/services/geocoding/geocoding.service';
+import { queryKeys } from '@/services/queryKeys';
 import type { LocationResult, SelectedLocation } from '@/types';
 import {
   Badge,
@@ -54,7 +55,7 @@ export function SettingsPage() {
     isError: isSearchError,
     error: searchError,
   } = useQuery({
-    queryKey: ['geocoding', debouncedQuery],
+    queryKey: queryKeys.geocode(debouncedQuery),
     queryFn: ({ signal }) => searchLocations({ query: debouncedQuery, count: 6 }, signal),
     enabled: debouncedQuery.trim().length >= 2,
     staleTime: 5 * 60 * 1000,
