@@ -22,5 +22,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/tests/setup.ts'],
     css: false,
+    // Disable coverage to avoid EPERM reading package.json on Windows
+    coverage: {
+      enabled: false,
+    },
   },
 });

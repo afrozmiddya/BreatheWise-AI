@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -35,6 +35,10 @@ import {
   EmptyState,
 } from '@/components/ui';
 
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
 const PRESET_CITIES: Array<{ name: string; region: string; lat: number; lon: number; timezone: string }> = [
   { name: 'Kolkata', region: 'West Bengal, India', lat: 22.5726, lon: 88.3639, timezone: 'Asia/Kolkata' },
   { name: 'New Delhi', region: 'India (Smog Belt)', lat: 28.6139, lon: 77.209, timezone: 'Asia/Kolkata' },
@@ -43,15 +47,125 @@ const PRESET_CITIES: Array<{ name: string; region: string; lat: number; lon: num
   { name: 'New York', region: 'United States', lat: 40.7128, lon: -74.006, timezone: 'America/New_York' },
 ];
 
+const WHO_GUIDELINES: Record<string, { guideline: string; label: string }> = {
+  pm2_5: { guideline: '15 µg/m³ (24h avg)', label: 'WHO Benchmark' },
+  pm10: { guideline: '45 µg/m³ (24h avg)', label: 'WHO Benchmark' },
+  nitrogen_dioxide: { guideline: '25 µg/m³ (24h avg)', label: 'WHO Benchmark' },
+  ozone: { guideline: '100 µg/m³ (8h avg)', label: 'WHO Benchmark' },
+  sulphur_dioxide: { guideline: '40 µg/m³ (24h avg)', label: 'WHO Benchmark' },
+  carbon_monoxide: { guideline: '4 mg/m³ (24h avg)', label: 'WHO Benchmark' },
+};
+
+// ---------------------------------------------------------------------------
+// Pure helper functions (module scope — not inside the component)
+// ---------------------------------------------------------------------------
+
 function isIndianCoordinates(lat: number, lon: number): boolean {
   return lat >= 6.5 && lat <= 37.5 && lon >= 68.0 && lon <= 97.5;
 }
+
+function getCpcbErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return 'An unexpected error occurred.';
+  const msg = error.message;
+  if (msg.includes('401') || msg.toLowerCase().includes('api key') || msg.toLowerCase().includes('unauthorized')) {
+    return 'Authentication failed — the CPCB API key is invalid or missing. Contact the administrator.';
+  }
+  if (msg.includes('403')) {
+    return 'Access denied — the CPCB service rejected the request (HTTP 403).';
+  }
+  if (msg.includes('400')) {
+    return 'Invalid request — check city name or coordinates (HTTP 400).';
+  }
+  if (msg.includes('429')) {
+    return 'Rate limit exceeded — too many requests. Please try again in a minute.';
+  }
+  if (msg.includes('500') || msg.includes('502') || msg.includes('503')) {
+    return 'Server error — the CPCB upstream service is temporarily unavailable.';
+  }
+  if (msg.includes('timeout') || msg.includes('TIMEOUT')) {
+    return 'Request timed out — check your network connectivity and retry.';
+  }
+  if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed to fetch')) {
+    return 'Network error — could not reach the CPCB service. Check your internet connection.';
+  }
+  return 'Failed to load CPCB ground station data. Please retry.';
+}
+
+type FreshnessValue = 'fresh' | 'aging' | 'stale' | 'unavailable';
+
+function getFreshnessBadgeTone(freshness: FreshnessValue): 'emerald' | 'amber' | 'rose' | 'slate' {
+  switch (freshness) {
+    case 'fresh': return 'emerald';
+    case 'aging': return 'amber';
+    case 'stale': return 'rose';
+    case 'unavailable': return 'slate';
+  }
+}
+
+function getFreshnessLabel(freshness: FreshnessValue): string {
+  switch (freshness) {
+    case 'fresh': return 'Fresh (< 2 hrs)';
+    case 'aging': return 'Aging (2–4 hrs)';
+    case 'stale': return 'Stale (> 4 hrs)';
+    case 'unavailable': return 'Unavailable';
+  }
+}
+
+function formatObservationTime(lastUpdate: string): string {
+  try {
+    const d = new Date(lastUpdate);
+    if (isNaN(d.getTime())) return lastUpdate;
+    return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true });
+  } catch {
+    return lastUpdate;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+function CpcbStationSkeleton() {
+  return (
+    <div className="animate-pulse space-y-4">
+      {/* Station selector pills skeleton */}
+      <div className="space-y-1.5">
+        <div className="h-4 w-40 rounded bg-slate-200 dark:bg-slate-700" />
+        <div className="flex flex-wrap gap-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-7 w-28 rounded-lg bg-slate-200 dark:bg-slate-700" />
+          ))}
+        </div>
+      </div>
+      {/* Station detail card skeleton */}
+      <div className="p-4 rounded-xl border border-[var(--border-subtle)] space-y-3">
+        <div className="flex justify-between">
+          <div className="space-y-2">
+            <div className="h-4 w-48 rounded bg-slate-200 dark:bg-slate-700" />
+            <div className="h-3 w-72 rounded bg-slate-200 dark:bg-slate-700" />
+          </div>
+          <div className="h-6 w-24 rounded bg-slate-200 dark:bg-slate-700" />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mt-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-24 rounded-xl bg-slate-200 dark:bg-slate-700" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main component
+// ---------------------------------------------------------------------------
 
 export function AirQualityPage() {
   const { location, setLocation, household, setAqiScale } = useAppState();
   const [activeScaleTab, setActiveScaleTab] = useState<AqiScale>(household.preferredAqiScale);
   const [selectedStationIndex, setSelectedStationIndex] = useState(0);
 
+  const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
   const effectiveScale = activeScaleTab || household.preferredAqiScale;
 
   // 1. Open-Meteo Copernicus CAMS atmospheric model query
@@ -106,9 +220,7 @@ export function AirQualityPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  // 3. Official CPCB Ground Monitoring Stations query (for Indian locations)
-  const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
-
+  // 3. Official CPCB Ground Monitoring Stations query (India only)
   const {
     data: cpcbData,
     isLoading: isCpcbLoading,
@@ -134,17 +246,22 @@ export function AirQualityPage() {
         : Promise.reject(new Error('No location')),
     enabled: Boolean(location && isIndia),
     staleTime: 5 * 60 * 1000,
-    // Capture HTTP errors for UI
     retry: false,
   });
 
-  const handleRefresh = () => {
+  // Preserve last successful CPCB station list across refresh failures
+  const prevCpcbDataRef = useRef<CpcbStationDetail[] | null>(null);
+  useEffect(() => {
+    if (cpcbData?.stations && cpcbData.stations.length > 0) {
+      prevCpcbDataRef.current = cpcbData.stations;
+    }
+  }, [cpcbData]);
+
+  const handleRefresh = useCallback(() => {
     refetchAqi();
     refetchWeather();
-    if (isIndia) {
-      refetchCpcb();
-    }
-  };
+    if (isIndia) refetchCpcb();
+  }, [refetchAqi, refetchWeather, refetchCpcb, isIndia]);
 
   const handleSelectPreset = (preset: typeof PRESET_CITIES[number]) => {
     const loc: SelectedLocation = {
@@ -160,7 +277,24 @@ export function AirQualityPage() {
     setSelectedStationIndex(0);
   };
 
-  // If no location configured
+  // Station selector keyboard navigation
+  const handleStationKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number, total: number) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setSelectedStationIndex((idx + 1) % total);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setSelectedStationIndex((idx - 1 + total) % total);
+      }
+    },
+    []
+  );
+
+  // ---------------------------------------------------------------------------
+  // Early returns
+  // ---------------------------------------------------------------------------
+
   if (!location) {
     return (
       <div className="space-y-6 max-w-4xl">
@@ -188,7 +322,7 @@ export function AirQualityPage() {
                   className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
                 >
                   <Settings className="h-4 w-4" />
-                  <span>Search any city in Settings &rarr;</span>
+                  <span>Search any city in Settings →</span>
                 </Link>
               </div>
             </div>
@@ -198,7 +332,6 @@ export function AirQualityPage() {
     );
   }
 
-  // Loading state
   if (isAqiLoading) {
     return (
       <div className="space-y-6 animate-pulse">
@@ -213,7 +346,6 @@ export function AirQualityPage() {
     );
   }
 
-  // Error state
   if (isAqiError || !aqiData) {
     return (
       <div className="space-y-6">
@@ -224,15 +356,17 @@ export function AirQualityPage() {
               <div>
                 <CardTitle>Unable to Fetch Air Quality Data</CardTitle>
                 <CardDescription>
-                  {aqiError instanceof Error ? aqiError.message : 'An error occurred while connecting to the environmental API.'}
+                  {aqiError instanceof Error
+                    ? aqiError.message
+                    : 'An error occurred while connecting to the environmental API.'}
                 </CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              This may be due to an upstream rate limit, temporary network interruption, or invalid coordinate query.
-              BreatheWise AI never falls back to synthetic or fabricated readings.
+              This may be due to an upstream rate limit, temporary network interruption, or an invalid coordinate
+              query. BreatheWise AI never falls back to synthetic or fabricated readings.
             </p>
             <div className="flex gap-3">
               <Button variant="primary" onClick={handleRefresh}>
@@ -248,7 +382,10 @@ export function AirQualityPage() {
     );
   }
 
-  // Active AQI Value for Model Estimate
+  // ---------------------------------------------------------------------------
+  // Derived data
+  // ---------------------------------------------------------------------------
+
   let activeAqiValue: number | null = null;
   if (effectiveScale === 'us_aqi') {
     activeAqiValue = aqiData.usAqi;
@@ -260,18 +397,12 @@ export function AirQualityPage() {
 
   const classification = classifyAqi(activeAqiValue, effectiveScale);
 
-  // WHO Reference Guidelines
-  const WHO_GUIDELINES: Record<string, { guideline: string; label: string }> = {
-    pm2_5: { guideline: '15 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-    pm10: { guideline: '45 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-    nitrogen_dioxide: { guideline: '25 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-    ozone: { guideline: '100 µg/m³ (8h avg)', label: 'WHO Benchmark' },
-    sulphur_dioxide: { guideline: '40 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-    carbon_monoxide: { guideline: '4 mg/m³ (24h avg)', label: 'WHO Benchmark' },
-  };
+  const stations: CpcbStationDetail[] = cpcbData?.stations ?? prevCpcbDataRef.current ?? [];
+  const currentStation: CpcbStationDetail | undefined = stations[selectedStationIndex] ?? stations[0];
 
-  const stations = cpcbData?.stations || [];
-  const currentStation: CpcbStationDetail | undefined = stations[selectedStationIndex] || stations[0];
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
 
   return (
     <div className="space-y-6">
@@ -291,13 +422,14 @@ export function AirQualityPage() {
                 <span className="text-xs text-slate-500">({location.regionLabel})</span>
               )}
               {isIndia && stations.length > 0 && (
-                <Badge tone="emerald" className="text-[11px]">
-                  {stations.length} CPCB Ground Stations
+                <Badge tone="emerald" className="text-[11px] whitespace-nowrap shrink-0">
+                  {stations.length} CPCB Stations
                 </Badge>
               )}
             </div>
             <p className="text-xs font-mono text-slate-500">
-              {location.latitude}° N, {location.longitude}° E &bull; Model Grid: ~{aqiData.modelResolutionKm ?? 45} km &bull; {aqiData.temporalResolution === 'three_hourly' ? '3-Hourly Model Steps' : 'Hourly Steps'}
+              {location.latitude}° N, {location.longitude}° E &bull; Model Grid: ~{aqiData.modelResolutionKm ?? 45} km
+              &bull; {aqiData.temporalResolution === 'three_hourly' ? '3-Hourly Model Steps' : 'Hourly Steps'}
             </p>
           </div>
         </div>
@@ -312,62 +444,107 @@ export function AirQualityPage() {
             size="sm"
             onClick={handleRefresh}
             disabled={isAqiFetching || isCpcbFetching}
-            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${isAqiFetching || isCpcbFetching ? 'animate-spin' : ''}`} />}
+            leftIcon={
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isAqiFetching || isCpcbFetching ? 'animate-spin' : ''}`}
+              />
+            }
           >
             Refresh
           </Button>
         </div>
       </div>
 
-      {/* 3. Official CPCB Ground Station Telemetry (Dedicated Panel for Indian Cities) */}
+      {/* 3. Official CPCB Ground Station Telemetry (India only) */}
       {isIndia && (
         <Card accentTop className="border-teal-500/40">
           <CardHeader className="border-b border-[var(--border-subtle)] bg-teal-500/5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <Building2 className="h-5 w-5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <Building2 className="h-5 w-5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
                   <CardTitle className="text-lg">Official CPCB Ground Monitoring Stations</CardTitle>
-                  <Badge tone="emerald">Source: data.gov.in (Official CAAQMS)</Badge>
+                  <Badge tone="emerald" className="whitespace-nowrap shrink-0">data.gov.in · CAAQMS</Badge>
                 </div>
                 <CardDescription>
                   Real ground-level telemetry from official Central and State Pollution Control Board analyzers.
                 </CardDescription>
               </div>
 
-              {isCpcbLoading ? (
+              {/* Status indicator in header */}
+              {isCpcbError ? (
+                <Badge tone="rose">Data Unavailable</Badge>
+              ) : isCpcbLoading || isCpcbFetching ? (
                 <span className="text-xs text-slate-500 flex items-center gap-1.5">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Connecting to CPCB feed...
+                  Connecting to CPCB feed…
                 </span>
               ) : stations.length > 0 ? (
                 <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
                   {stations.length} Active Stations Found
                 </span>
               ) : (
-                <Badge tone="slate">No CAAQMS in direct radius</Badge>
+                <Badge tone="slate">No CAAQMS in radius</Badge>
               )}
             </div>
           </CardHeader>
 
           <CardContent className="pt-5 space-y-5">
-            {stations.length > 0 && currentStation ? (
+            {/* CPCB error state */}
+            {isCpcbError && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-50 dark:bg-rose-900/10 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0" />
+                  <span className="text-sm font-semibold text-rose-700 dark:text-rose-400">
+                    Unable to Fetch CPCB Data
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {getCpcbErrorMessage(cpcbError)}
+                </p>
+                {prevCpcbDataRef.current && prevCpcbDataRef.current.length > 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    Showing last successful data from previous fetch.
+                  </p>
+                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleRefresh}
+                  disabled={isCpcbFetching}
+                  leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${isCpcbFetching ? 'animate-spin' : ''}`} />}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            {/* Loading skeleton */}
+            {isCpcbLoading && !isCpcbError && <CpcbStationSkeleton />}
+
+            {/* Station content */}
+            {!isCpcbLoading && stations.length > 0 && currentStation ? (
               <>
                 {/* Station Selector Pills */}
                 <div className="space-y-1.5">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
                     Select Monitoring Station:
                   </span>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Monitoring stations">
                     {stations.map((st, idx) => (
                       <button
                         key={st.stationId}
                         type="button"
+                        role="tab"
+                        aria-selected={idx === selectedStationIndex}
+                        aria-pressed={idx === selectedStationIndex}
+                        tabIndex={idx === selectedStationIndex ? 0 : -1}
                         onClick={() => setSelectedStationIndex(idx)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                        onKeyDown={(e) => handleStationKeyDown(e, idx, stations.length)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-1 ${
                           idx === selectedStationIndex
                             ? 'border-teal-500 bg-teal-500/10 text-teal-700 dark:text-teal-300 font-semibold shadow-xs'
-                            : 'border-[var(--border-subtle)] text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                            : 'border-[var(--border-subtle)] text-slate-600 dark:text-slate-400 hover:border-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                         }`}
                       >
                         {st.stationName.split(',')[0]}
@@ -377,7 +554,7 @@ export function AirQualityPage() {
                   </div>
                 </div>
 
-                {/* Selected Station Details Card */}
+                {/* Selected Station Detail Card */}
                 <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-primary)] space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div>
@@ -388,27 +565,34 @@ export function AirQualityPage() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
-                        {currentStation.city}, {currentStation.state} &bull; Coordinates: {currentStation.latitude}° N, {currentStation.longitude}° E
-                        {currentStation.distanceKm !== null ? ` • Distance: ${currentStation.distanceKm} km away` : ''}
+                        {currentStation.city}, {currentStation.state}
+                        {currentStation.latitude !== null && currentStation.longitude !== null
+                          ? ` • Coordinates: ${currentStation.latitude}° N, ${currentStation.longitude}° E`
+                          : ''}
+                        {currentStation.distanceKm !== null
+                          ? ` • Distance: ${currentStation.distanceKm} km away`
+                          : ''}
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={currentStation.freshness === 'fresh' ? 'emerald' : 'amber'}>
-                        {currentStation.freshness === 'fresh' ? 'Fresh Station Feed' : currentStation.freshness}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Badge tone={getFreshnessBadgeTone(currentStation.freshness)}>
+                        {getFreshnessLabel(currentStation.freshness)}
                       </Badge>
                       <span className="text-xs font-mono text-slate-500">
-                        Updated: {currentStation.lastUpdate}
+                        Updated: {formatObservationTime(currentStation.lastUpdate)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Strict Methodology Note */}
+                  {/* Methodology Note */}
                   <div className="rounded-lg p-3 bg-slate-100 dark:bg-slate-800/60 border border-[var(--border-subtle)] text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     <strong>Methodology Transparency:</strong> {currentStation.officialAqiNote}
                     {currentStation.indicativeHourlyAqi !== null && (
                       <span className="block mt-1 font-semibold text-slate-900 dark:text-slate-100">
-                        Peak 1-Hour Snapshot Sub-index: {currentStation.indicativeHourlyAqi} ({currentStation.dominantPollutant}) &bull; Indicative 1-hour observation only.
+                        Peak 1-Hour Snapshot Sub-index: {currentStation.indicativeHourlyAqi}
+                        {currentStation.dominantPollutant ? ` (${currentStation.dominantPollutant})` : ''}{' '}
+                        &bull; Indicative 1-hour observation only.
                       </span>
                     )}
                   </div>
@@ -457,13 +641,12 @@ export function AirQualityPage() {
                   </div>
                 </div>
               </>
-            ) : (
+            ) : !isCpcbLoading && !isCpcbError ? (
               <div className="text-center py-6 text-xs text-slate-500">
-                {isCpcbLoading
-                  ? 'Retrieving official station records from data.gov.in...'
-                  : 'No active ground monitoring stations were reported for this specific city/radius in the current CPCB cycle. Displaying Copernicus CAMS regional model estimates below.'}
+                No active ground monitoring stations were reported for this city/radius in the current CPCB
+                cycle. Displaying Copernicus CAMS regional model estimates below.
               </div>
-            )}
+            ) : null}
           </CardContent>
         </Card>
       )}
@@ -481,54 +664,36 @@ export function AirQualityPage() {
                 </Badge>
               </div>
               <CardDescription>
-                Continuous atmospheric chemistry forecast &bull; Model timestamp: {aqiData.currentTime ? new Date(aqiData.currentTime).toLocaleString() : 'Recent'}
+                Continuous atmospheric chemistry forecast &bull; Model timestamp:{' '}
+                {aqiData.currentTime ? new Date(aqiData.currentTime).toLocaleString() : 'Recent'}
               </CardDescription>
             </div>
 
             {/* Quick Scale Selector Tabs */}
             <div className="flex rounded-xl p-1 bg-slate-200/70 dark:bg-slate-800 border border-[var(--border-subtle)] text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveScaleTab('us_aqi');
-                  setAqiScale('us_aqi');
-                }}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                  effectiveScale === 'us_aqi'
-                    ? 'bg-[var(--surface-primary)] text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                US EPA
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveScaleTab('european_aqi');
-                  setAqiScale('european_aqi');
-                }}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                  effectiveScale === 'european_aqi'
-                    ? 'bg-[var(--surface-primary)] text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                European EEA
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveScaleTab('indian_cpcb');
-                  setAqiScale('indian_cpcb');
-                }}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                  effectiveScale === 'indian_cpcb'
-                    ? 'bg-[var(--surface-primary)] text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                Indian CPCB
-              </button>
+              {(
+                [
+                  { key: 'us_aqi', label: 'US EPA' },
+                  { key: 'european_aqi', label: 'European EEA' },
+                  { key: 'indian_cpcb', label: 'Indian CPCB' },
+                ] as const
+              ).map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setActiveScaleTab(key);
+                    setAqiScale(key);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                    effectiveScale === key
+                      ? 'bg-[var(--surface-primary)] text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         </CardHeader>
@@ -541,9 +706,7 @@ export function AirQualityPage() {
                 {activeAqiValue !== null ? activeAqiValue : '—'}
               </div>
               <div className="mt-2 flex items-center justify-center md:justify-start gap-2">
-                <AqiBadge severity={classification.tone}>
-                  {classification.category}
-                </AqiBadge>
+                <AqiBadge severity={classification.tone}>{classification.category}</AqiBadge>
                 <span className="text-xs text-slate-500 font-mono">
                   {getAqiScaleShortLabel(effectiveScale)}
                 </span>
@@ -555,7 +718,7 @@ export function AirQualityPage() {
               </p>
             </div>
 
-            {/* Right: Health Guidance & Action */}
+            {/* Right: Health Guidance */}
             <div className="md:col-span-2 space-y-3">
               <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <Info className="h-4 w-4 text-emerald-500" aria-hidden="true" />
@@ -572,8 +735,8 @@ export function AirQualityPage() {
                   {activeAqiValue === null
                     ? 'Awaiting verified station readings; switch to US or EU scale above for model-based routine advice.'
                     : activeAqiValue > 150
-                      ? 'Shift intense cardiovascular workouts indoors; avoid morning rush hour.'
-                      : 'Normal outdoor activities acceptable; keep monitoring changes.'}
+                    ? 'Shift intense cardiovascular workouts indoors; avoid morning rush hour.'
+                    : 'Normal outdoor activities acceptable; keep monitoring changes.'}
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-100 dark:bg-slate-800/60 border border-[var(--border-subtle)] text-slate-600 dark:text-slate-300">
                   <span className="font-semibold block text-slate-900 dark:text-slate-100 mb-0.5">
@@ -582,8 +745,8 @@ export function AirQualityPage() {
                   {activeAqiValue === null
                     ? 'Inspect individual pollutant concentrations below or switch to model estimate.'
                     : activeAqiValue > 150
-                      ? 'Keep windows closed; run HEPA air filtration if available.'
-                      : 'Ventilate during midday when atmospheric boundary layer is highest.'}
+                    ? 'Keep windows closed; run HEPA air filtration if available.'
+                    : 'Ventilate during midday when atmospheric boundary layer is highest.'}
                 </div>
               </div>
             </div>
@@ -676,14 +839,14 @@ export function AirQualityPage() {
                       cls.tone === 'good'
                         ? 'bg-emerald-500'
                         : cls.tone === 'moderate'
-                          ? 'bg-amber-500'
-                          : cls.tone === 'sensitive'
-                            ? 'bg-orange-500'
-                            : cls.tone === 'unhealthy'
-                              ? 'bg-rose-500'
-                              : cls.tone === 'very_unhealthy'
-                                ? 'bg-purple-600'
-                                : 'bg-red-950';
+                        ? 'bg-amber-500'
+                        : cls.tone === 'sensitive'
+                        ? 'bg-orange-500'
+                        : cls.tone === 'unhealthy'
+                        ? 'bg-rose-500'
+                        : cls.tone === 'very_unhealthy'
+                        ? 'bg-purple-600'
+                        : 'bg-red-950';
 
                     const timeLabel = new Date(pt.time).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -698,7 +861,6 @@ export function AirQualityPage() {
                         <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-10 bg-slate-900 text-white text-[10px] py-1 px-2 rounded shadow-md pointer-events-none whitespace-nowrap z-20">
                           {timeLabel}: {val !== null ? `${val} (${cls.category})` : 'No data'}
                         </div>
-
                         <div
                           style={{ height: `${heightPct}%` }}
                           className={`w-full max-w-[20px] rounded-t ${barColor} opacity-85 group-hover:opacity-100 transition-all`}
@@ -763,7 +925,8 @@ export function AirQualityPage() {
                     : '—'}
                 </span>
                 <span className="text-[11px] text-slate-500 block mt-0.5">
-                  {weatherData.current.relativeHumidityPct && weatherData.current.relativeHumidityPct > 70
+                  {weatherData.current.relativeHumidityPct &&
+                  weatherData.current.relativeHumidityPct > 70
                     ? 'High (promotes haze & hygroscopic growth)'
                     : 'Moderate'}
                 </span>
@@ -799,7 +962,10 @@ export function AirQualityPage() {
             <div className="rounded-xl p-3 bg-amber-500/10 border border-amber-500/20 text-xs text-slate-700 dark:text-slate-300 flex items-start gap-2.5">
               <Wind className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" aria-hidden="true" />
               <p className="leading-relaxed">
-                <strong>Meteorological Transparency:</strong> Calm surface winds (&lt;6 km/h) combined with high relative humidity (&gt;70%) create conditions favorable for severe smog stagnation. However, surface observations alone cannot definitively verify a thermal inversion cap without vertical atmospheric soundings (radiosondes).
+                <strong>Meteorological Transparency:</strong> Calm surface winds (&lt;6 km/h) combined with high
+                relative humidity (&gt;70%) create conditions favorable for severe smog stagnation. However,
+                surface observations alone cannot definitively verify a thermal inversion cap without vertical
+                atmospheric soundings (radiosondes).
               </p>
             </div>
           </CardContent>
