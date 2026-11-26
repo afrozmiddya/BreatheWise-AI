@@ -56,7 +56,7 @@ export function OverviewPage() {
     refetch: refetchAqi,
   } = useQuery({
     queryKey: location
-      ? queryKeys.airQuality(location.latitude, location.longitude, location.timezone)
+      ? queryKeys.airQuality(location.latitude, location.longitude, location.timezone, 1)
       : ['air-quality', 'none'],
     queryFn: ({ signal }) =>
       location
@@ -76,7 +76,7 @@ export function OverviewPage() {
 
   const { data: weatherData } = useQuery({
     queryKey: location
-      ? queryKeys.weather(location.latitude, location.longitude, location.timezone)
+      ? queryKeys.weather(location.latitude, location.longitude, location.timezone, 1)
       : ['weather', 'none'],
     queryFn: ({ signal }) =>
       location

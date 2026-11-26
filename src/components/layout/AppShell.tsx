@@ -81,11 +81,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside
         aria-label="Primary navigation"
         className={[
-          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all duration-200',
+          'hidden lg:flex lg:flex-col lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all duration-200',
           sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-[260px]',
         ].join(' ')}
       >
-        <div className="flex h-16 items-center justify-between px-4 border-b border-[var(--border-subtle)]">
+        <div className="flex h-16 shrink-0 items-center justify-between px-4 border-b border-[var(--border-subtle)]">
           <BrandMark collapsed={sidebarCollapsed} />
           <button
             type="button"
@@ -101,7 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-1">
           {NAV_ITEMS.map((item) => {
             const Icon = NAV_ICONS[item.id] ?? LayoutDashboard;
             return (
@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         {!sidebarCollapsed ? (
-          <div className="border-t border-[var(--border-subtle)] p-4 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <div className="shrink-0 border-t border-[var(--border-subtle)] p-4 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
             <p className="font-medium text-slate-700 dark:text-slate-300">Data Provenance Policy</p>
             <p className="mt-1">{DATA_ATTRIBUTION.openMeteo}</p>
           </div>

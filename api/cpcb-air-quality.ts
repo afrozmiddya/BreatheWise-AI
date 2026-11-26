@@ -123,28 +123,61 @@ function haversineDistanceKm(lat1: number, lon1: number, lat2: number, lon2: num
 }
 
 /**
- * Parses CPCB last_update date string (DD-MM-YYYY HH:mm:ss) into Date
+ * Parses CPCB last_update date string (DD-MM-YYYY HH:mm:ss) explicitly in Asia/Kolkata (UTC+05:30).
+ * Does not depend on the server machine's local timezone.
  */
-function parseCpcbDate(dateStr: string | null | undefined): Date | null {
+export function parseCpcbDate(dateStr: string | null | undefined): Date | null {
   if (!dateStr || dateStr === 'NA') return null;
-  try {
-    const parts = dateStr.trim().split(' ');
-    if (parts.length < 2) return null;
-    const [day, month, year] = parts[0].split('-').map(Number);
-    const [hours, mins, secs] = parts[1].split(':').map(Number);
-    if (!day || !month || !year) return null;
-    return new Date(year, month - 1, day, hours || 0, mins || 0, secs || 0);
-  } catch {
+  const match = dateStr.trim().match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+  if (!match) return null;
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const hours = Number(match[4]);
+  const mins = Number(match[5]);
+  const secs = Number(match[6]);
+
+  if (
+    month < 1 || month > 12 ||
+    day < 1 || day > 31 ||
+    hours > 23 || mins > 59 || secs > 59
+  ) {
     return null;
   }
+
+  // Validate no calendar rollover (e.g., 31-02-2026 -> Mar 3) using UTC
+  const utcCheck = new Date(Date.UTC(year, month - 1, day, hours, mins, secs));
+  if (
+    utcCheck.getUTCFullYear() !== year ||
+    utcCheck.getUTCMonth() !== month - 1 ||
+    utcCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  // IST (Asia/Kolkata) is permanently UTC+05:30 with no DST
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  return new Date(utcCheck.getTime() - IST_OFFSET_MS);
 }
 
-function calculateStationFreshness(date: Date | null): 'fresh' | 'aging' | 'stale' | 'unavailable' {
-  if (!date) return 'unavailable';
-  const now = Date.now();
-  const diffHours = (now - date.getTime()) / (1000 * 60 * 60);
-  if (diffHours < 4) return 'fresh';
-  if (diffHours < 12) return 'aging';
+/**
+ * Classifies CPCB observation freshness:
+ * - fresh: age < 2 hours
+ * - aging: 2 hours <= age < 4 hours
+ * - stale: age >= 4 hours
+ * - unavailable: missing, invalid, or future timestamp
+ */
+export function calculateStationFreshness(
+  date: Date | null,
+  nowMs: number = Date.now()
+): 'fresh' | 'aging' | 'stale' | 'unavailable' {
+  if (!date || Number.isNaN(date.getTime())) return 'unavailable';
+  const diffMs = nowMs - date.getTime();
+  if (diffMs < 0) return 'unavailable';
+  const diffHours = diffMs / (1000 * 60 * 60);
+  if (diffHours < 2) return 'fresh';
+  if (diffHours < 4) return 'aging';
   return 'stale';
 }
 
@@ -452,8 +485,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (err instanceof Error && err.name === 'AbortError') {
       return sendError(res, 504, 'Upstream CPCB data.gov.in request timed out after 10 seconds');
     }
-    return sendError(res, 500, 'Failed to fetch CPCB air quality data', {
-      message: err instanceof Error ? err.message : String(err),
-    });
+    const rawMsg = err instanceof Error ? err.message : 'Unknown error';
+    const sanitizedMsg = rawMsg
+      .replace(/api-key=[^&\s]+/gi, 'api-key=[REDACTED]')
+      .replace(/https?:\/\/[^\s]+/gi, '[URL_REDACTED]');
+    console.error('[CPCB API Error]', err instanceof Error ? err.name : 'Error', sanitizedMsg);
+    return sendError(res, 500, 'Failed to fetch CPCB air quality data');
   }
 }

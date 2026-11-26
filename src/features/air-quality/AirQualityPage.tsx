@@ -106,7 +106,7 @@ function getFreshnessLabel(freshness: FreshnessValue): string {
   switch (freshness) {
     case 'fresh': return 'Fresh (< 2 hrs)';
     case 'aging': return 'Aging (2–4 hrs)';
-    case 'stale': return 'Stale (> 4 hrs)';
+    case 'stale': return 'Stale (≥ 4 hrs)';
     case 'unavailable': return 'Unavailable';
   }
 }
@@ -178,7 +178,7 @@ export function AirQualityPage() {
     isFetching: isAqiFetching,
   } = useQuery({
     queryKey: location
-      ? queryKeys.airQuality(location.latitude, location.longitude, location.timezone)
+      ? queryKeys.airQuality(location.latitude, location.longitude, location.timezone, 3)
       : ['air-quality', 'none'],
     queryFn: ({ signal }) =>
       location
@@ -202,7 +202,7 @@ export function AirQualityPage() {
     refetch: refetchWeather,
   } = useQuery({
     queryKey: location
-      ? queryKeys.weather(location.latitude, location.longitude, location.timezone)
+      ? queryKeys.weather(location.latitude, location.longitude, location.timezone, 3)
       : ['weather', 'none'],
     queryFn: ({ signal }) =>
       location

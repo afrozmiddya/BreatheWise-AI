@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import cpcbHandler from '../../api/cpcb-air-quality';
+import cpcbHandler, {
+  calculateStationFreshness,
+  parseCpcbDate,
+} from '../../api/cpcb-air-quality';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 describe('Official CPCB API Integration & Security', () => {
@@ -124,5 +127,45 @@ describe('Official CPCB API Integration & Security', () => {
         }
       }
     }
+  });
+});
+
+describe('CPCB IST Timestamp Parsing & Freshness Policy', () => {
+  it('parses DD-MM-YYYY HH:mm:ss explicitly in Asia/Kolkata (UTC+05:30)', () => {
+    const parsed = parseCpcbDate('26-11-2026 10:00:00');
+    expect(parsed).not.toBeNull();
+    // 10:00:00 IST == 04:30:00 UTC
+    expect(parsed?.toISOString()).toBe('2026-11-26T04:30:00.000Z');
+  });
+
+  it('classifies freshness boundary conditions accurately', () => {
+    const nowMs = Date.UTC(2026, 10, 26, 12, 0, 0); // 12:00:00 UTC
+    const MIN = 60 * 1000;
+    const HR = 60 * MIN;
+
+    // 1 hour 59 minutes old -> fresh
+    expect(calculateStationFreshness(new Date(nowMs - (1 * HR + 59 * MIN)), nowMs)).toBe('fresh');
+
+    // Exactly 2 hours old -> aging
+    expect(calculateStationFreshness(new Date(nowMs - 2 * HR), nowMs)).toBe('aging');
+
+    // 3 hours 59 minutes old -> aging
+    expect(calculateStationFreshness(new Date(nowMs - (3 * HR + 59 * MIN)), nowMs)).toBe('aging');
+
+    // Exactly 4 hours old -> stale
+    expect(calculateStationFreshness(new Date(nowMs - 4 * HR), nowMs)).toBe('stale');
+
+    // Missing timestamp -> unavailable
+    expect(calculateStationFreshness(null, nowMs)).toBe('unavailable');
+    expect(calculateStationFreshness(parseCpcbDate(undefined), nowMs)).toBe('unavailable');
+    expect(calculateStationFreshness(parseCpcbDate('NA'), nowMs)).toBe('unavailable');
+
+    // Invalid date (e.g. Feb 31 or malformed) -> unavailable
+    expect(parseCpcbDate('31-02-2026 10:00:00')).toBeNull();
+    expect(parseCpcbDate('not-a-date')).toBeNull();
+    expect(calculateStationFreshness(parseCpcbDate('31-02-2026 10:00:00'), nowMs)).toBe('unavailable');
+
+    // Future timestamp -> unavailable
+    expect(calculateStationFreshness(new Date(nowMs + 10 * MIN), nowMs)).toBe('unavailable');
   });
 });
