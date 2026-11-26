@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -22,9 +22,14 @@ import { useAppState } from '@/app/providers/AppContext';
 import { classifyAqi } from '@/calculations/aqi-scales';
 import {
   optimizeSmartDay,
+  parseTimeToMinutes,
   type FixedCommitment,
   type FlexibleActivity,
 } from '@/calculations/smartday-optimizer';
+import {
+  readStoredSmartDaySchedule,
+  writeStoredSmartDaySchedule,
+} from '@/lib/storage';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
 import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
@@ -108,27 +113,40 @@ const INITIAL_ACTIVITIES: FlexibleActivity[] = [
 ];
 
 export function SmartDayPage() {
-  const { location, setLocation, household } = useAppState();
+  const { location, setLocation, household, consent } = useAppState();
   const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
 
-  const [commitments, setCommitments] = useState<FixedCommitment[]>(() =>
-    buildInitialCommitments(household)
-  );
-  const [activities, setActivities] = useState<FlexibleActivity[]>(INITIAL_ACTIVITIES);
+  const [commitments, setCommitments] = useState<FixedCommitment[]>(() => {
+    const stored = readStoredSmartDaySchedule();
+    return stored ? stored.commitments : buildInitialCommitments(household);
+  });
+  const [activities, setActivities] = useState<FlexibleActivity[]>(() => {
+    const stored = readStoredSmartDaySchedule();
+    return stored ? stored.activities : INITIAL_ACTIVITIES;
+  });
 
-  // Add commitment form state
+  // Persist schedule only when user has explicitly enabled local persistence consent
+  useEffect(() => {
+    if (consent.persistenceEnabled) {
+      writeStoredSmartDaySchedule({ commitments, activities });
+    }
+  }, [commitments, activities, consent.persistenceEnabled]);
+
+  // Add commitment form state & validation error
   const [newCommitmentTitle, setNewCommitmentTitle] = useState('');
   const [newCommitmentStart, setNewCommitmentStart] = useState('13:00');
   const [newCommitmentEnd, setNewCommitmentEnd] = useState('14:00');
   const [newCommitmentCat, setNewCommitmentCat] = useState<FixedCommitment['category']>('family');
+  const [commitmentError, setCommitmentError] = useState<string | null>(null);
 
-  // Add activity form state
+  // Add activity form state & validation error
   const [newActivityTitle, setNewActivityTitle] = useState('');
   const [newActivityDuration, setNewActivityDuration] = useState(60);
   const [newActivityIntensity, setNewActivityIntensity] =
     useState<FlexibleActivity['intensity']>('moderate');
   const [newActivityPrefStart, setNewActivityPrefStart] = useState('');
   const [newActivityPrefEnd, setNewActivityPrefEnd] = useState('');
+  const [activityError, setActivityError] = useState<string | null>(null);
 
   // Queries (distinct 3-day keys matching AirQualityPage)
   const {
@@ -209,6 +227,7 @@ export function SmartDayPage() {
     return optimizeSmartDay({
       timezone: location.timezone,
       aqiScale: household.preferredAqiScale,
+      temporalResolution: aqiData.temporalResolution,
       hourlyAirQuality: aqiData.hourly,
       hourlyWeather: weatherData?.hourly ?? [],
       household,
@@ -232,12 +251,36 @@ export function SmartDayPage() {
 
   const handleAddCommitment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCommitmentTitle.trim() || newCommitmentEnd <= newCommitmentStart) return;
+    const title = newCommitmentTitle.trim();
+    if (!title) {
+      setCommitmentError('Please enter a commitment title.');
+      return;
+    }
+    if (title.length > 80) {
+      setCommitmentError('Commitment title must be 80 characters or fewer.');
+      return;
+    }
+    const startMin = parseTimeToMinutes(newCommitmentStart);
+    const endMin = parseTimeToMinutes(newCommitmentEnd);
+    if (startMin === null || endMin === null) {
+      setCommitmentError('Please enter valid start and end times (HH:MM).');
+      return;
+    }
+    if (endMin <= startMin) {
+      setCommitmentError('End time must be later than start time.');
+      return;
+    }
+    if (endMin - startMin < 15) {
+      setCommitmentError('Commitment must be at least 15 minutes.');
+      return;
+    }
+
+    setCommitmentError(null);
     setCommitments((prev) => [
       ...prev,
       {
         id: `c-${Date.now()}`,
-        title: newCommitmentTitle.trim(),
+        title,
         start: newCommitmentStart,
         end: newCommitmentEnd,
         category: newCommitmentCat,
@@ -248,16 +291,45 @@ export function SmartDayPage() {
 
   const handleAddActivity = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newActivityTitle.trim()) return;
+    const title = newActivityTitle.trim();
+    if (!title) {
+      setActivityError('Please enter an activity title.');
+      return;
+    }
+    if (title.length > 80) {
+      setActivityError('Activity title must be 80 characters or fewer.');
+      return;
+    }
+    if (!Number.isFinite(newActivityDuration) || newActivityDuration < 15 || newActivityDuration > 480) {
+      setActivityError('Duration must be between 15 and 480 minutes.');
+      return;
+    }
+
+    const hasPrefStart = Boolean(newActivityPrefStart.trim());
+    const hasPrefEnd = Boolean(newActivityPrefEnd.trim());
+    if (hasPrefStart !== hasPrefEnd) {
+      setActivityError('Specify both preferred start and end times, or leave both blank.');
+      return;
+    }
+    if (hasPrefStart && hasPrefEnd) {
+      const pStart = parseTimeToMinutes(newActivityPrefStart);
+      const pEnd = parseTimeToMinutes(newActivityPrefEnd);
+      if (pStart === null || pEnd === null || pEnd <= pStart) {
+        setActivityError('Preferred end time must be later than preferred start time.');
+        return;
+      }
+    }
+
+    setActivityError(null);
     setActivities((prev) => [
       ...prev,
       {
         id: `a-${Date.now()}`,
-        title: newActivityTitle.trim(),
+        title,
         durationMinutes: newActivityDuration,
         intensity: newActivityIntensity,
-        preferredStart: newActivityPrefStart || undefined,
-        preferredEnd: newActivityPrefEnd || undefined,
+        preferredStart: hasPrefStart ? newActivityPrefStart : undefined,
+        preferredEnd: hasPrefEnd ? newActivityPrefEnd : undefined,
       },
     ]);
     setNewActivityTitle('');
@@ -344,11 +416,19 @@ export function SmartDayPage() {
               {nearestCpcb.distanceKm ?? '—'} km) &bull; Updated {nearestCpcb.lastUpdate}
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Badge tone={nearestCpcb.freshness === 'fresh' ? 'emerald' : nearestCpcb.freshness === 'aging' ? 'amber' : 'rose'}>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Badge
+              tone={
+                nearestCpcb.freshness === 'fresh'
+                  ? 'emerald'
+                  : nearestCpcb.freshness === 'aging'
+                    ? 'amber'
+                    : 'rose'
+              }
+            >
               CPCB: {nearestCpcb.freshness}
             </Badge>
-            <Badge tone="slate">Hourly schedule uses CAMS forecast</Badge>
+            <Badge tone="slate">Schedule uses CAMS forecast</Badge>
           </div>
         </div>
       )}
@@ -362,9 +442,7 @@ export function SmartDayPage() {
               <h2 className="font-semibold text-base text-slate-900 dark:text-slate-100">
                 SmartDay Deterministic Schedule &mdash; {location.name}
               </h2>
-              {plan.summary.targetDate && (
-                <Badge tone="teal">{plan.summary.targetDate}</Badge>
-              )}
+              {plan.summary.targetDate && <Badge tone="teal">{plan.summary.targetDate}</Badge>}
             </div>
             <p className="text-xs text-slate-500">
               Timezone: {location.timezone} &bull; {plan.summary.aqiMetricNote}
@@ -448,8 +526,8 @@ export function SmartDayPage() {
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
               {plan.summary.weatherCoverageCount > 0
-                ? `${plan.summary.weatherCoverageCount} hourly weather points matched`
-                : 'Hourly weather points unavailable'}
+                ? `${plan.summary.weatherCoverageCount} forecast interval(s) matched`
+                : 'Forecast weather points unavailable'}
             </p>
           </CardContent>
         </Card>
@@ -461,11 +539,10 @@ export function SmartDayPage() {
             </span>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-                {plan.summary.availableForecastHours} hrs
+                {plan.summary.availableForecastHours}{' '}
+                {plan.summary.temporalResolution === 'three_hourly' ? 'slots' : 'hrs'}
               </span>
-              {plan.summary.missingForecastHours > 0 && (
-                <Badge tone="amber">{plan.summary.missingForecastHours} missing</Badge>
-              )}
+              {plan.summary.hasCoverageGaps && <Badge tone="amber">Gaps detected</Badge>}
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
               {plan.freeIntervals.length} conflict-free daytime gap(s)
@@ -481,10 +558,10 @@ export function SmartDayPage() {
             <div>
               <CardTitle className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-emerald-500" />
-                <span>Hourly Air-Quality &amp; Suitability Timeline</span>
+                <span>Hourly Air-Quality &amp; Heuristic Timeline</span>
               </CardTitle>
               <CardDescription>
-                Blocked commitment hours are marked with a lock badge. SmartDay only recommends conflict-free windows with verified forecast points.
+                Blocked commitment hours are dimmed. SmartDay requires 100% continuous forecast coverage across an activity&apos;s duration.
               </CardDescription>
             </div>
             <Badge tone="slate">Deterministic Engine · No LLM</Badge>
@@ -493,7 +570,7 @@ export function SmartDayPage() {
         <CardContent>
           {plan.hourlyTimeline.length === 0 ? (
             <p className="text-xs text-slate-500 py-4 text-center">
-              No hourly forecast points available for today.
+              No forecast points available for today.
             </p>
           ) : (
             <div className="overflow-x-auto pb-2">
@@ -506,27 +583,36 @@ export function SmartDayPage() {
                   const heightPct =
                     pt.primaryAqi !== null
                       ? Math.min(100, Math.max(12, (pt.primaryAqi / maxScale) * 100))
-                      : 10;
+                      : pt.pm2_5 !== null
+                        ? Math.min(100, Math.max(12, (pt.pm2_5 / 150) * 100))
+                        : 10;
                   const cls = classifyAqi(pt.primaryAqi, displayScale);
                   const barColor = !pt.dataAvailable
                     ? 'bg-slate-300 dark:bg-slate-700'
-                    : cls.tone === 'good'
-                      ? 'bg-emerald-500'
-                      : cls.tone === 'moderate'
-                        ? 'bg-amber-500'
-                        : cls.tone === 'sensitive'
-                          ? 'bg-orange-500'
-                          : cls.tone === 'unhealthy'
-                            ? 'bg-rose-500'
-                            : 'bg-purple-600';
+                    : pt.isProxyEstimate
+                      ? 'bg-teal-500'
+                      : cls.tone === 'good'
+                        ? 'bg-emerald-500'
+                        : cls.tone === 'moderate'
+                          ? 'bg-amber-500'
+                          : cls.tone === 'sensitive'
+                            ? 'bg-orange-500'
+                            : cls.tone === 'unhealthy'
+                              ? 'bg-rose-500'
+                              : 'bg-purple-600';
 
                   return (
                     <div
-                      key={pt.time}
+                      key={pt.hourKey}
                       className="flex-1 flex flex-col items-center group relative h-full justify-end"
                     >
                       <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2 bg-slate-900 text-white text-[10px] py-1 px-2 rounded shadow-md pointer-events-none whitespace-nowrap z-20">
-                        {pt.label}: {pt.primaryAqi !== null ? `AQI ${pt.primaryAqi}` : 'No AQI'}
+                        {pt.label}:{' '}
+                        {pt.primaryAqi !== null
+                          ? `AQI ${pt.primaryAqi}`
+                          : pt.isProxyEstimate && pt.pm2_5 !== null
+                            ? `PM2.5 ${pt.pm2_5} µg/m³ (proxy)`
+                            : 'No AQI'}
                         {pt.windSpeedKmh !== null ? ` · ${pt.windSpeedKmh} km/h` : ''}
                         {isBlocked ? ' · Blocked' : ''}
                       </div>
@@ -552,7 +638,7 @@ export function SmartDayPage() {
       <div className="grid gap-6 lg:grid-cols-3 items-start">
         {/* Left/Main (2 cols): E. Recommended Windows, F. Alternatives, G. Explanations */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-emerald-500" />
               <span>Recommended Outdoor Windows &amp; Alternatives</span>
@@ -572,23 +658,28 @@ export function SmartDayPage() {
                       <CardTitle className="text-base">{rec.activityTitle}</CardTitle>
                       <CardDescription>Duration: {rec.durationMinutes} minutes</CardDescription>
                     </div>
-                    <Badge
-                      tone={
-                        rec.status === 'recommended'
-                          ? 'emerald'
+                    <div className="flex flex-wrap items-center gap-2">
+                      {rec.isProxyEstimate && (
+                        <Badge tone="teal">PM2.5 Proxy Estimate</Badge>
+                      )}
+                      <Badge
+                        tone={
+                          rec.status === 'recommended'
+                            ? 'emerald'
+                            : rec.status === 'elevated_aqi_caution'
+                              ? 'amber'
+                              : 'rose'
+                        }
+                      >
+                        {rec.status === 'recommended'
+                          ? 'Relatively Cleaner Window'
                           : rec.status === 'elevated_aqi_caution'
-                            ? 'amber'
-                            : 'rose'
-                      }
-                    >
-                      {rec.status === 'recommended'
-                        ? 'Relatively Cleaner Window'
-                        : rec.status === 'elevated_aqi_caution'
-                          ? 'Elevated AQI — Caution'
-                          : rec.status === 'no_available_windows'
-                            ? 'No Free Window'
-                            : 'Insufficient Forecast'}
-                    </Badge>
+                            ? 'Elevated Pollution — Caution'
+                            : rec.status === 'no_available_windows'
+                              ? 'No Free Window'
+                              : 'Insufficient Forecast'}
+                      </Badge>
+                    </div>
                   </div>
                 </CardHeader>
 
@@ -596,7 +687,7 @@ export function SmartDayPage() {
                   {best ? (
                     <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                           <span className="text-lg font-bold text-slate-900 dark:text-slate-100">
                             {best.start} – {best.end}
@@ -605,15 +696,39 @@ export function SmartDayPage() {
                             <Badge tone="teal">Matches Preference</Badge>
                           )}
                         </div>
-                        <Badge tone="emerald">Suitability: {best.suitabilityScore}/100</Badge>
+                        <Badge tone="emerald">Heuristic Rank: {best.heuristicScore}/100</Badge>
                       </div>
 
                       <div className="flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-400">
-                        <span>Avg AQI: <strong>{best.avgAqi ?? '—'}</strong></span>
-                        <span>Peak AQI: <strong>{best.maxAqi ?? '—'}</strong></span>
-                        <span>PM2.5: <strong>{best.avgPm25 !== null ? `${best.avgPm25} µg/m³` : '—'}</strong></span>
-                        <span>Wind: <strong>{best.avgWindKmh !== null ? `${best.avgWindKmh} km/h` : '—'}</strong></span>
-                        <span>Temp: <strong>{best.avgTempC !== null ? `${best.avgTempC}°C` : '—'}</strong></span>
+                        <span>
+                          Avg AQI:{' '}
+                          <strong>
+                            {best.avgAqi !== null
+                              ? best.avgAqi
+                              : best.isProxyEstimate
+                                ? 'Unavailable (PM2.5 proxy)'
+                                : '—'}
+                          </strong>
+                        </span>
+                        {!best.isProxyEstimate && (
+                          <span>
+                            Peak AQI: <strong>{best.maxAqi ?? '—'}</strong>
+                          </span>
+                        )}
+                        <span>
+                          PM2.5:{' '}
+                          <strong>{best.avgPm25 !== null ? `${best.avgPm25} µg/m³` : '—'}</strong>
+                        </span>
+                        <span>
+                          Wind:{' '}
+                          <strong>
+                            {best.avgWindKmh !== null ? `${best.avgWindKmh} km/h` : '—'}
+                          </strong>
+                        </span>
+                        <span>
+                          Temp:{' '}
+                          <strong>{best.avgTempC !== null ? `${best.avgTempC}°C` : '—'}</strong>
+                        </span>
                       </div>
 
                       {best.cautionNote && (
@@ -625,7 +740,7 @@ export function SmartDayPage() {
                     </div>
                   ) : (
                     <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs text-rose-700 dark:text-rose-300">
-                      No conflict-free window with valid forecast data was found for this activity.
+                      {rec.explanation}
                     </div>
                   )}
 
@@ -648,11 +763,19 @@ export function SmartDayPage() {
                             className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-slate-50/60 dark:bg-slate-900/30 text-xs space-y-1"
                           >
                             <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
-                              <span>{alt.start}–{alt.end}</span>
-                              <span className="text-teal-600 dark:text-teal-400">{alt.suitabilityScore}/100</span>
+                              <span>
+                                {alt.start}–{alt.end}
+                              </span>
+                              <span className="text-teal-600 dark:text-teal-400">
+                                Rank {alt.heuristicScore}/100
+                              </span>
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              Avg AQI: {alt.avgAqi ?? '—'} &bull; Wind: {alt.avgWindKmh !== null ? `${alt.avgWindKmh} km/h` : '—'}
+                              {alt.isProxyEstimate
+                                ? `PM2.5 proxy: ${alt.avgPm25 ?? '—'} µg/m³`
+                                : `Avg AQI: ${alt.avgAqi ?? '—'}`}{' '}
+                              &bull; Wind:{' '}
+                              {alt.avgWindKmh !== null ? `${alt.avgWindKmh} km/h` : '—'}
                             </p>
                           </div>
                         ))}
@@ -667,8 +790,12 @@ export function SmartDayPage() {
           {/* Honesty / Transparency Footer Note */}
           <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
             <Wind className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" />
-            <p>
-              <strong>Transparency Notice:</strong> SmartDay identifies relatively cleaner windows from forecasted AQI and wind dispersion — it never labels any outdoor window as pollution-free or medically risk-free.
+            <p className="leading-relaxed">
+              <strong>Heuristic Ranking Limitation:</strong> The 0–100 Heuristic Rank uses deterministic
+              relative weights across forecasted AQI (or PM2.5 proxy when AQI is unavailable) and
+              meteorological dispersion. These weights are heuristic and not clinically validated;
+              this score is not a medical, clinical, or safety rating, and no outdoor window is
+              labeled pollution-free.
             </p>
           </div>
         </div>
@@ -703,7 +830,9 @@ export function SmartDayPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCommitments((prev) => prev.filter((item) => item.id !== c.id))}
+                      onClick={() =>
+                        setCommitments((prev) => prev.filter((item) => item.id !== c.id))
+                      }
                       aria-label={`Remove ${c.title}`}
                       className="p-1.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                     >
@@ -713,11 +842,19 @@ export function SmartDayPage() {
                 ))}
               </div>
 
-              <form onSubmit={handleAddCommitment} className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+              <form
+                onSubmit={handleAddCommitment}
+                className="space-y-2 pt-2 border-t border-[var(--border-subtle)]"
+                noValidate
+              >
                 <input
                   type="text"
                   value={newCommitmentTitle}
-                  onChange={(e) => setNewCommitmentTitle(e.target.value)}
+                  onChange={(e) => {
+                    setNewCommitmentTitle(e.target.value);
+                    if (commitmentError) setCommitmentError(null);
+                  }}
+                  maxLength={80}
                   placeholder="Add fixed commitment..."
                   aria-label="Commitment title"
                   className="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
@@ -726,18 +863,29 @@ export function SmartDayPage() {
                   <input
                     type="time"
                     value={newCommitmentStart}
-                    onChange={(e) => setNewCommitmentStart(e.target.value)}
+                    onChange={(e) => {
+                      setNewCommitmentStart(e.target.value);
+                      if (commitmentError) setCommitmentError(null);
+                    }}
                     aria-label="Commitment start time"
                     className="px-2 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
                   />
                   <input
                     type="time"
                     value={newCommitmentEnd}
-                    onChange={(e) => setNewCommitmentEnd(e.target.value)}
+                    onChange={(e) => {
+                      setNewCommitmentEnd(e.target.value);
+                      if (commitmentError) setCommitmentError(null);
+                    }}
                     aria-label="Commitment end time"
                     className="px-2 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
                   />
                 </div>
+                {commitmentError && (
+                  <p className="text-[11px] text-rose-500" role="alert">
+                    {commitmentError}
+                  </p>
+                )}
                 <div className="flex gap-2">
                   <select
                     value={newCommitmentCat}
@@ -756,7 +904,6 @@ export function SmartDayPage() {
                     type="submit"
                     size="sm"
                     variant="secondary"
-                    disabled={!newCommitmentTitle.trim() || newCommitmentEnd <= newCommitmentStart}
                     leftIcon={<Plus className="h-3.5 w-3.5" />}
                   >
                     Add
@@ -774,7 +921,7 @@ export function SmartDayPage() {
                 <span>Flexible Outdoor Activities</span>
               </CardTitle>
               <CardDescription>
-                Configure activities, durations, and optional preferred windows.
+                Configure activities, durations (15–480 min), and optional preferred windows.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -797,7 +944,9 @@ export function SmartDayPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActivities((prev) => prev.filter((item) => item.id !== a.id))}
+                      onClick={() =>
+                        setActivities((prev) => prev.filter((item) => item.id !== a.id))
+                      }
                       aria-label={`Remove ${a.title}`}
                       className="p-1.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                     >
@@ -807,11 +956,19 @@ export function SmartDayPage() {
                 ))}
               </div>
 
-              <form onSubmit={handleAddActivity} className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+              <form
+                onSubmit={handleAddActivity}
+                className="space-y-2 pt-2 border-t border-[var(--border-subtle)]"
+                noValidate
+              >
                 <input
                   type="text"
                   value={newActivityTitle}
-                  onChange={(e) => setNewActivityTitle(e.target.value)}
+                  onChange={(e) => {
+                    setNewActivityTitle(e.target.value);
+                    if (activityError) setActivityError(null);
+                  }}
+                  maxLength={80}
                   placeholder="Add outdoor activity..."
                   aria-label="Activity title"
                   className="w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
@@ -819,7 +976,10 @@ export function SmartDayPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <select
                     value={newActivityDuration}
-                    onChange={(e) => setNewActivityDuration(Number(e.target.value))}
+                    onChange={(e) => {
+                      setNewActivityDuration(Number(e.target.value));
+                      if (activityError) setActivityError(null);
+                    }}
                     aria-label="Activity duration"
                     className="px-2 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
                   >
@@ -846,24 +1006,34 @@ export function SmartDayPage() {
                   <input
                     type="time"
                     value={newActivityPrefStart}
-                    onChange={(e) => setNewActivityPrefStart(e.target.value)}
+                    onChange={(e) => {
+                      setNewActivityPrefStart(e.target.value);
+                      if (activityError) setActivityError(null);
+                    }}
                     aria-label="Preferred start time"
                     className="px-2 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
                   />
                   <input
                     type="time"
                     value={newActivityPrefEnd}
-                    onChange={(e) => setNewActivityPrefEnd(e.target.value)}
+                    onChange={(e) => {
+                      setNewActivityPrefEnd(e.target.value);
+                      if (activityError) setActivityError(null);
+                    }}
                     aria-label="Preferred end time"
                     className="px-2 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-primary)]"
                   />
                 </div>
+                {activityError && (
+                  <p className="text-[11px] text-rose-500" role="alert">
+                    {activityError}
+                  </p>
+                )}
                 <Button
                   type="submit"
                   size="sm"
                   variant="primary"
                   className="w-full"
-                  disabled={!newActivityTitle.trim()}
                   leftIcon={<Plus className="h-3.5 w-3.5" />}
                 >
                   Add Outdoor Activity

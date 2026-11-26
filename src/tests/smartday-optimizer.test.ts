@@ -1,11 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeEach } from 'vitest';
 import {
   optimizeSmartDay,
   mergeBlockedIntervals,
-  extractLocalDateAndMinute,
+  normalizeTimestampToTarget,
   type FixedCommitment,
   type FlexibleActivity,
 } from '@/calculations/smartday-optimizer';
+import {
+  readStoredSmartDaySchedule,
+  writeConsent,
+  writeStoredSmartDaySchedule,
+} from '@/lib/storage';
 import type { HouseholdProfile, HourlyAirQualityPoint, HourlyWeatherPoint } from '@/types';
 
 const baseHousehold: HouseholdProfile = {
@@ -220,10 +225,135 @@ describe('SmartDay Deterministic Optimizer', () => {
     expect(rec.explanation).not.toMatch(/\bsafe\b/i);
   });
 
-  it('handles UTC Z timestamps across timezone boundaries accurately', () => {
-    // 2026-11-26T00:30:00Z is 06:00 IST (Asia/Kolkata) on 2026-11-26
-    const parsed = extractLocalDateAndMinute('2026-11-26T00:30:00Z', 'Asia/Kolkata');
-    expect(parsed).toEqual({ dateStr: '2026-11-26', minuteOfDay: 360 });
+  it('handles UTC Z and explicit offset timestamps across timezone boundaries accurately', () => {
+    // 2026-11-26T00:30:00Z == 2026-11-26T06:00:00+05:30 == 06:00 IST
+    const utcParsed = normalizeTimestampToTarget('2026-11-26T00:30:00Z', 'Asia/Kolkata');
+    const offsetParsed = normalizeTimestampToTarget('2026-11-26T06:00:00+05:30', 'Asia/Kolkata');
+    const localParsed = normalizeTimestampToTarget('2026-11-26T06:00', 'Asia/Kolkata');
+
+    expect(utcParsed).toEqual({ dateStr: '2026-11-26', minuteOfDay: 360, hourKey: '2026-11-26T06' });
+    expect(offsetParsed).toEqual(utcParsed);
+    expect(localParsed).toEqual(utcParsed);
+  });
+
+  it('matches weather and air-quality points across different equivalent timestamp formats', () => {
+    const aq: HourlyAirQualityPoint[] = [
+      {
+        time: '2026-11-26T00:30:00Z', // 06:00 IST
+        usAqi: 50,
+        europeanAqi: 20,
+        pm2_5: 15,
+        pm10: null,
+        ozone: null,
+        nitrogen_dioxide: null,
+        sulphur_dioxide: null,
+        carbon_monoxide: null,
+      },
+    ];
+    const weather: HourlyWeatherPoint[] = [
+      {
+        time: '2026-11-26T06:00:00+05:30', // Same instant in IST
+        temperatureC: 21,
+        relativeHumidityPct: 60,
+        windSpeedKmh: 14,
+        surfacePressureHpa: 1014,
+        precipitationMm: 0,
+      },
+    ];
+
+    const plan = optimizeSmartDay({
+      timezone: 'Asia/Kolkata',
+      aqiScale: 'us_aqi',
+      hourlyAirQuality: aq,
+      hourlyWeather: weather,
+      household: baseHousehold,
+      fixedCommitments: [],
+      activities: [{ id: 'a1', title: 'Walk', durationMinutes: 60, intensity: 'light' }],
+    });
+
+    expect(plan.hourlyTimeline[0].windSpeedKmh).toBe(14);
+    expect(plan.hourlyTimeline[0].temperatureC).toBe(21);
+    expect(plan.recommendations[0].recommendedWindow?.avgWindKmh).toBe(14);
+  });
+
+  it('rejects windows with missing middle hours or partial coverage', () => {
+    // Only 06:00 and 08:00 exist (07:00 is missing -> 1-hour gap!)
+    const aq: HourlyAirQualityPoint[] = [
+      { time: '2026-11-26T06:00', usAqi: 30, europeanAqi: 15, pm2_5: 10, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+      { time: '2026-11-26T08:00', usAqi: 30, europeanAqi: 15, pm2_5: 10, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+    ];
+
+    const plan = optimizeSmartDay({
+      timezone: 'Asia/Kolkata',
+      aqiScale: 'us_aqi',
+      hourlyAirQuality: aq,
+      hourlyWeather: [],
+      household: baseHousehold,
+      fixedCommitments: [],
+      // 90-min activity cannot fit in either isolated 60-min block
+      activities: [{ id: 'a1', title: 'Long Run', durationMinutes: 90, intensity: 'moderate' }],
+    });
+
+    expect(plan.summary.hasCoverageGaps).toBe(true);
+    expect(plan.recommendations[0].status).toBe('insufficient_forecast_data');
+    expect(plan.recommendations[0].recommendedWindow).toBeNull();
+  });
+
+  it('supports three-hourly interval coverage and detects three-hourly gaps', () => {
+    // 06:00 covers 06:00-09:00; 09:00 missing; 12:00 covers 12:00-15:00
+    const aq: HourlyAirQualityPoint[] = [
+      { time: '2026-11-26T06:00', usAqi: 45, europeanAqi: 20, pm2_5: 12, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+      { time: '2026-11-26T12:00', usAqi: 70, europeanAqi: 30, pm2_5: 22, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+    ];
+
+    const plan = optimizeSmartDay({
+      timezone: 'Asia/Kolkata',
+      aqiScale: 'us_aqi',
+      temporalResolution: 'three_hourly',
+      hourlyAirQuality: aq,
+      hourlyWeather: [],
+      household: baseHousehold,
+      fixedCommitments: [],
+      activities: [{ id: 'a1', title: 'Walk', durationMinutes: 60, intensity: 'light' }],
+    });
+
+    expect(plan.summary.temporalResolution).toBe('three_hourly');
+    expect(plan.summary.hasCoverageGaps).toBe(true);
+    // 06:00-07:00 is covered by the 06:00 three-hourly slot, while 09:00-12:00 gap is excluded
+    expect(plan.recommendations[0].recommendedWindow?.start).toBe('06:00');
+  });
+
+  it('never displays PM2.5 as an AQI value and separates PM2.5-only and mixed data', () => {
+    const aq: HourlyAirQualityPoint[] = [
+      // Hour 18: AQI present
+      { time: '2026-11-26T18:00', usAqi: 80, europeanAqi: null, pm2_5: 28, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+      // Hour 19: PM2.5-only (no AQI)
+      { time: '2026-11-26T19:00', usAqi: null, europeanAqi: null, pm2_5: 25, pm10: null, ozone: null, nitrogen_dioxide: null, sulphur_dioxide: null, carbon_monoxide: null },
+    ];
+
+    const plan = optimizeSmartDay({
+      timezone: 'Asia/Kolkata',
+      aqiScale: 'us_aqi',
+      hourlyAirQuality: aq,
+      hourlyWeather: [],
+      household: baseHousehold,
+      fixedCommitments: [],
+      activities: [
+        { id: 'mixed', title: 'Mixed 90m', durationMinutes: 90, intensity: 'light' },
+      ],
+    });
+
+    // Hour 19 must keep primaryAqi null
+    expect(plan.hourlyTimeline[1].primaryAqi).toBeNull();
+    expect(plan.hourlyTimeline[1].aqiSourceMetric).toBe('pm2_5_proxy');
+    expect(plan.hourlyTimeline[1].isProxyEstimate).toBe(true);
+
+    // Window spanning 18:00-19:30 (mixed) must report as proxy with avgAqi null
+    const rec = plan.recommendations[0];
+    expect(rec.isProxyEstimate).toBe(true);
+    expect(rec.metricUsed).toBe('pm2_5_proxy');
+    expect(rec.recommendedWindow?.avgAqi).toBeNull();
+    expect(rec.recommendedWindow?.avgPm25).toBe(26.5);
   });
 
   it('handles empty forecasts without throwing or fabricating recommendations', () => {
@@ -241,5 +371,44 @@ describe('SmartDay Deterministic Optimizer', () => {
     expect(plan.summary.avgAqi).toBeNull();
     expect(plan.recommendations[0].status).toBe('insufficient_forecast_data');
     expect(plan.recommendations[0].recommendedWindow).toBeNull();
+  });
+});
+
+describe('SmartDay Versioned Local Persistence', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('does not persist schedule when local storage consent is disabled', () => {
+    writeConsent(false);
+    writeStoredSmartDaySchedule({
+      commitments: [{ id: 'c1', title: 'Work', start: '09:00', end: '17:00', category: 'work' }],
+      activities: [{ id: 'a1', title: 'Walk', durationMinutes: 30, intensity: 'light' }],
+    });
+    expect(readStoredSmartDaySchedule()).toBeNull();
+  });
+
+  it('persists valid v1 schedule when consent is enabled and safely recovers from corrupted storage', () => {
+    writeConsent(true);
+    writeStoredSmartDaySchedule({
+      commitments: [{ id: 'c1', title: 'Work', start: '09:00', end: '17:00', category: 'work' }],
+      activities: [{ id: 'a1', title: 'Walk', durationMinutes: 30, intensity: 'light' }],
+    });
+
+    const loaded = readStoredSmartDaySchedule();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.commitments).toHaveLength(1);
+    expect(loaded?.activities[0].durationMinutes).toBe(30);
+
+    // Corrupt stored JSON
+    window.localStorage.setItem('breathewise:smartday-schedule:v1', '{broken-json');
+    expect(readStoredSmartDaySchedule()).toBeNull();
+
+    // Invalid schema version
+    window.localStorage.setItem(
+      'breathewise:smartday-schedule:v1',
+      JSON.stringify({ version: 99, commitments: [], activities: [] })
+    );
+    expect(readStoredSmartDaySchedule()).toBeNull();
   });
 });

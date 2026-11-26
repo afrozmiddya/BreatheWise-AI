@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   AqiScaleSchema,
   HouseholdProfileSchema,
@@ -8,6 +9,7 @@ import {
   type LocalStorageConsent,
   type SelectedLocation,
 } from '@/types';
+import type { FixedCommitment, FlexibleActivity } from '@/calculations/smartday-optimizer';
 import { clientEnv } from './env';
 
 const STORAGE_KEYS = {
@@ -16,6 +18,7 @@ const STORAGE_KEYS = {
   household: 'breathewise:household:v1',
   theme: 'breathewise:theme:v1',
   aqiScale: 'breathewise:aqi-scale:v1',
+  smartDaySchedule: 'breathewise:smartday-schedule:v1',
 } as const;
 
 export type ThemeMode = 'dark' | 'light';
@@ -154,5 +157,72 @@ export function writeStoredAqiScale(scale: AqiScale): void {
     window.localStorage.setItem(STORAGE_KEYS.aqiScale, scale);
   } catch {
     // Ignore storage errors
+  }
+}
+
+const SmartDayScheduleSchema = z.object({
+  version: z.literal(1),
+  commitments: z.array(
+    z.object({
+      id: z.string().min(1),
+      title: z.string().min(1).max(80),
+      start: z.string().regex(/^\d{2}:\d{2}$/),
+      end: z.string().regex(/^\d{2}:\d{2}$/),
+      category: z.enum(['work', 'school', 'family', 'other']),
+    })
+  ),
+  activities: z.array(
+    z.object({
+      id: z.string().min(1),
+      title: z.string().min(1).max(80),
+      durationMinutes: z.number().int().min(15).max(480),
+      intensity: z.enum(['light', 'moderate', 'vigorous']),
+      preferredStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      preferredEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    })
+  ),
+});
+
+export interface StoredSmartDaySchedule {
+  commitments: FixedCommitment[];
+  activities: FlexibleActivity[];
+}
+
+export function readStoredSmartDaySchedule(): StoredSmartDaySchedule | null {
+  if (!readConsent().persistenceEnabled) return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.smartDaySchedule);
+    if (!raw) return null;
+    const parsed = SmartDayScheduleSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      // Remove corrupted or incompatible schedule payload safely
+      window.localStorage.removeItem(STORAGE_KEYS.smartDaySchedule);
+      return null;
+    }
+    return {
+      commitments: parsed.data.commitments,
+      activities: parsed.data.activities,
+    };
+  } catch {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.smartDaySchedule);
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  }
+}
+
+export function writeStoredSmartDaySchedule(schedule: StoredSmartDaySchedule): void {
+  if (!readConsent().persistenceEnabled) return;
+  try {
+    const payload = SmartDayScheduleSchema.parse({
+      version: 1,
+      commitments: schedule.commitments,
+      activities: schedule.activities,
+    });
+    window.localStorage.setItem(STORAGE_KEYS.smartDaySchedule, JSON.stringify(payload));
+  } catch {
+    // Ignore validation or storage quota errors
   }
 }

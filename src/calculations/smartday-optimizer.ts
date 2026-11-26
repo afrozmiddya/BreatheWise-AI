@@ -27,6 +27,7 @@ export interface FlexibleActivity {
 export interface SmartDayInput {
   timezone: string;
   aqiScale: AqiScale;
+  temporalResolution?: 'hourly' | 'three_hourly';
   hourlyAirQuality: HourlyAirQualityPoint[];
   hourlyWeather: HourlyWeatherPoint[];
   household: HouseholdProfile;
@@ -43,18 +44,24 @@ export interface TimeInterval {
   end: string;
 }
 
+export type ScoreMetricUsed = 'us_aqi' | 'european_aqi' | 'pm2_5_proxy' | 'unavailable';
+
 export interface HourlyScorePoint {
   time: string;
+  hourKey: string;
   minuteOfDay: number;
+  coverageMinutes: number;
   label: string;
   primaryAqi: number | null;
-  aqiSourceMetric: 'us_aqi' | 'european_aqi' | 'pm2_5_proxy' | 'unavailable';
+  aqiSourceMetric: ScoreMetricUsed;
+  isProxyEstimate: boolean;
   pm2_5: number | null;
   temperatureC: number | null;
   windSpeedKmh: number | null;
   precipitationMm: number | null;
   relativeHumidityPct: number | null;
-  suitabilityScore: number | null;
+  /** Heuristic relative score (0-100), not a clinical or safety score */
+  heuristicScore: number | null;
   dataAvailable: boolean;
 }
 
@@ -64,7 +71,10 @@ export interface ScoredWindow {
   startMin: number;
   endMin: number;
   durationMinutes: number;
-  suitabilityScore: number;
+  /** Heuristic relative ranking (0-100), not a medical or safety score */
+  heuristicScore: number;
+  metricUsed: ScoreMetricUsed;
+  isProxyEstimate: boolean;
   avgAqi: number | null;
   maxAqi: number | null;
   avgPm25: number | null;
@@ -85,6 +95,8 @@ export interface ActivityRecommendation {
     | 'elevated_aqi_caution'
     | 'no_available_windows'
     | 'insufficient_forecast_data';
+  metricUsed: ScoreMetricUsed;
+  isProxyEstimate: boolean;
   preferredWindowBlocked: boolean;
   preferredBlockReason: string | null;
   recommendedWindow: ScoredWindow | null;
@@ -94,8 +106,10 @@ export interface ActivityRecommendation {
 
 export interface DailyEnvironmentalSummary {
   targetDate: string | null;
+  temporalResolution: 'hourly' | 'three_hourly';
   availableForecastHours: number;
   missingForecastHours: number;
+  hasCoverageGaps: boolean;
   minAqi: number | null;
   maxAqi: number | null;
   avgAqi: number | null;
@@ -114,8 +128,14 @@ export interface SmartDayPlan {
   recommendations: ActivityRecommendation[];
 }
 
+export interface NormalizedTimestamp {
+  dateStr: string;
+  minuteOfDay: number;
+  hourKey: string;
+}
+
 // ---------------------------------------------------------------------------
-// Timezone-safe time & formatting helpers
+// Timezone-safe time & timestamp normalization helpers
 // ---------------------------------------------------------------------------
 
 /**
@@ -140,20 +160,20 @@ export function formatMinutesToTime(minutes: number): string {
 }
 
 /**
- * Extracts YYYY-MM-DD and minuteOfDay directly from an ISO-like timestamp string
- * (e.g. "2026-11-26T08:00" or "2026-11-26T08:00:00+05:30") without converting
- * through the host machine's local timezone.
- * If the string ends with "Z", converts to target timezone via Intl.DateTimeFormat.
+ * Normalizes any ISO-like timestamp ("Z", explicit "+/-HH:mm" offset, or localized
+ * "YYYY-MM-DDTHH:mm") into a consistent target-timezone date, minuteOfDay, and hourKey.
  */
-export function extractLocalDateAndMinute(
+export function normalizeTimestampToTarget(
   isoString: string,
   timezone: string
-): { dateStr: string; minuteOfDay: number } | null {
+): NormalizedTimestamp | null {
   if (!isoString) return null;
+  const trimmed = isoString.trim();
 
-  // UTC 'Z' timestamp -> project into target IANA timezone
-  if (isoString.endsWith('Z')) {
-    const d = new Date(isoString);
+  // Has explicit UTC 'Z' or numeric offset (+05:30, -04:00, +0530) -> project to target timezone
+  const hasExplicitOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  if (hasExplicitOffset) {
+    const d = new Date(trimmed);
     if (Number.isNaN(d.getTime())) return null;
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {
@@ -168,26 +188,33 @@ export function extractLocalDateAndMinute(
       const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
       const hour = Number(get('hour')) % 24;
       const minute = Number(get('minute'));
+      const dateStr = `${get('year')}-${get('month')}-${get('day')}`;
       return {
-        dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+        dateStr,
         minuteOfDay: hour * 60 + minute,
+        hourKey: `${dateStr}T${String(hour).padStart(2, '0')}`,
       };
     } catch {
       return null;
     }
   }
 
-  // Localized Open-Meteo format: YYYY-MM-DDTHH:mm(:ss)?([+-]HH:mm)?
-  const match = isoString.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+  // Localized timestamp without offset (Open-Meteo default when &timezone= is passed)
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
   if (!match) return null;
   const h = Number(match[2]);
   const m = Number(match[3]);
   if (h > 23 || m > 59) return null;
+  const dateStr = match[1];
   return {
-    dateStr: match[1],
+    dateStr,
     minuteOfDay: h * 60 + m,
+    hourKey: `${dateStr}T${String(h).padStart(2, '0')}`,
   };
 }
+
+// Keep backwards-compatible alias for any external callers
+export const extractLocalDateAndMinute = normalizeTimestampToTarget;
 
 // ---------------------------------------------------------------------------
 // Commitment merging & free-gap extraction
@@ -269,11 +296,13 @@ function scoreHour(
   sensitivityMultiplier: number
 ): {
   primaryAqi: number | null;
-  metric: HourlyScorePoint['aqiSourceMetric'];
+  metric: ScoreMetricUsed;
+  isProxyEstimate: boolean;
   score: number | null;
 } {
   let primaryAqi: number | null = null;
-  let metric: HourlyScorePoint['aqiSourceMetric'] = 'unavailable';
+  let metric: ScoreMetricUsed = 'unavailable';
+  let isProxyEstimate = false;
 
   if (aqiScale === 'european_aqi' && aq.europeanAqi !== null) {
     primaryAqi = aq.europeanAqi;
@@ -285,16 +314,17 @@ function scoreHour(
     primaryAqi = aq.europeanAqi;
     metric = 'european_aqi';
   } else if (aq.pm2_5 !== null) {
-    // Fallback deterministic PM2.5 proxy score if AQI index is missing
+    // Keep primaryAqi strictly null — never present PM2.5 concentration as an AQI index
     primaryAqi = null;
     metric = 'pm2_5_proxy';
+    isProxyEstimate = true;
   }
 
   if (metric === 'unavailable') {
-    return { primaryAqi: null, metric: 'unavailable', score: null };
+    return { primaryAqi: null, metric: 'unavailable', isProxyEstimate: false, score: null };
   }
 
-  // Normalize AQI to a 0..100 penalty (lower AQI = higher suitability)
+  // Heuristic relative penalty (0..95) — not a clinical or safety threshold
   let aqiPenalty = 0;
   if (metric === 'european_aqi' && primaryAqi !== null) {
     aqiPenalty = Math.min(95, (primaryAqi / 100) * 80);
@@ -306,11 +336,11 @@ function scoreHour(
 
   let penalty = aqiPenalty * sensitivityMultiplier;
 
-  // Apply weather dispersion & comfort adjustments ONLY if weather values exist
+  // Apply weather dispersion & comfort modifiers ONLY when weather values exist
   if (weather) {
     if (weather.windSpeedKmh !== null) {
-      if (weather.windSpeedKmh < 6) penalty += 7; // stagnant air traps surface pollutants
-      else if (weather.windSpeedKmh >= 12) penalty -= 5; // stronger ventilation
+      if (weather.windSpeedKmh < 6) penalty += 7;
+      else if (weather.windSpeedKmh >= 12) penalty -= 5;
     }
     if (weather.precipitationMm !== null && weather.precipitationMm > 0.5) {
       penalty += Math.min(18, weather.precipitationMm * 6);
@@ -324,7 +354,52 @@ function scoreHour(
   }
 
   const score = Math.round(Math.max(0, Math.min(100, 100 - penalty)));
-  return { primaryAqi, metric, score };
+  return { primaryAqi, metric, isProxyEstimate, score };
+}
+
+/**
+ * Verifies that the entire requested [startMin, endMin) interval is continuously
+ * covered by valid forecast intervals with zero uncovered gaps.
+ */
+function getCoveredMinutes(
+  startMin: number,
+  endMin: number,
+  validPoints: HourlyScorePoint[]
+): { fullyCovered: boolean; coveringPoints: HourlyScorePoint[] } {
+  const overlapping: HourlyScorePoint[] = [];
+  const intervals: Array<[number, number]> = [];
+
+  for (const pt of validPoints) {
+    const ptStart = pt.minuteOfDay;
+    const ptEnd = ptStart + pt.coverageMinutes;
+    const oStart = Math.max(startMin, ptStart);
+    const oEnd = Math.min(endMin, ptEnd);
+    if (oStart < oEnd) {
+      overlapping.push(pt);
+      intervals.push([oStart, oEnd]);
+    }
+  }
+
+  if (intervals.length === 0) {
+    return { fullyCovered: false, coveringPoints: [] };
+  }
+
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  let coveredCursor = startMin;
+  for (const [iStart, iEnd] of intervals) {
+    if (iStart > coveredCursor) {
+      // Uncovered gap detected!
+      return { fullyCovered: false, coveringPoints: [] };
+    }
+    coveredCursor = Math.max(coveredCursor, iEnd);
+    if (coveredCursor >= endMin) break;
+  }
+
+  return {
+    fullyCovered: coveredCursor >= endMin,
+    coveringPoints: overlapping,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +410,7 @@ export function optimizeSmartDay(input: SmartDayInput): SmartDayPlan {
   const {
     timezone,
     aqiScale,
+    temporalResolution = 'hourly',
     hourlyAirQuality,
     hourlyWeather,
     household,
@@ -343,55 +419,81 @@ export function optimizeSmartDay(input: SmartDayInput): SmartDayPlan {
     targetDate: explicitDate,
   } = input;
 
-  // Determine target date from explicit input or first forecast entry
   let targetDate: string | null = explicitDate ?? null;
   if (!targetDate && hourlyAirQuality.length > 0) {
-    const firstParsed = extractLocalDateAndMinute(hourlyAirQuality[0].time, timezone);
+    const firstParsed = normalizeTimestampToTarget(hourlyAirQuality[0].time, timezone);
     targetDate = firstParsed?.dateStr ?? null;
   }
 
-  // Index weather by timestamp for O(1) lookup
-  const weatherByTime = new Map<string, HourlyWeatherPoint>();
+  // Index weather by normalized target-timezone hourKey (YYYY-MM-DDTHH)
+  const weatherByHourKey = new Map<string, HourlyWeatherPoint>();
   for (const w of hourlyWeather) {
-    weatherByTime.set(w.time, w);
+    const norm = normalizeTimestampToTarget(w.time, timezone);
+    if (norm && !weatherByHourKey.has(norm.hourKey)) {
+      weatherByHourKey.set(norm.hourKey, w);
+    }
   }
 
   const hasSensitiveGroup = household.members.children > 0 || household.members.elderly > 0;
   const baseSensitivity = hasSensitiveGroup ? 1.12 : 1.0;
+  const stepCoverageMinutes = temporalResolution === 'three_hourly' ? 180 : 60;
 
-  // Build hourly timeline for the target date
+  // Build deduplicated timeline for targetDate
+  const seenHourKeys = new Set<string>();
   const hourlyTimeline: HourlyScorePoint[] = [];
-  for (const aq of hourlyAirQuality) {
-    const parsed = extractLocalDateAndMinute(aq.time, timezone);
-    if (!parsed) continue;
-    if (targetDate && parsed.dateStr !== targetDate) continue;
 
-    const weather = weatherByTime.get(aq.time);
-    const { primaryAqi, metric, score } = scoreHour(aq, weather, aqiScale, baseSensitivity);
+  for (const aq of hourlyAirQuality) {
+    const norm = normalizeTimestampToTarget(aq.time, timezone);
+    if (!norm) continue;
+    if (targetDate && norm.dateStr !== targetDate) continue;
+    if (seenHourKeys.has(norm.hourKey)) continue;
+    seenHourKeys.add(norm.hourKey);
+
+    const weather = weatherByHourKey.get(norm.hourKey);
+    const { primaryAqi, metric, isProxyEstimate, score } = scoreHour(
+      aq,
+      weather,
+      aqiScale,
+      baseSensitivity
+    );
 
     hourlyTimeline.push({
       time: aq.time,
-      minuteOfDay: parsed.minuteOfDay,
-      label: formatMinutesToTime(parsed.minuteOfDay),
+      hourKey: norm.hourKey,
+      minuteOfDay: norm.minuteOfDay,
+      coverageMinutes: stepCoverageMinutes,
+      label: formatMinutesToTime(norm.minuteOfDay),
       primaryAqi,
       aqiSourceMetric: metric,
+      isProxyEstimate,
       pm2_5: aq.pm2_5,
       temperatureC: weather?.temperatureC ?? null,
       windSpeedKmh: weather?.windSpeedKmh ?? null,
       precipitationMm: weather?.precipitationMm ?? null,
       relativeHumidityPct: weather?.relativeHumidityPct ?? null,
-      suitabilityScore: score,
+      heuristicScore: score,
       dataAvailable: score !== null,
     });
   }
 
   hourlyTimeline.sort((a, b) => a.minuteOfDay - b.minuteOfDay);
 
-  // Merge fixed commitments and compute free intervals (05:00 - 22:00)
   const blockedIntervals = mergeBlockedIntervals(fixedCommitments);
   const freeIntervals = computeFreeIntervals(blockedIntervals, 5 * 60, 22 * 60);
 
-  // Summary statistics (strictly from real non-null data)
+  // Detect coverage gaps (missing steps inside timeline or fewer than expected points)
+  const expectedSteps = temporalResolution === 'three_hourly' ? 8 : 24;
+  let hasGapBetweenPoints = false;
+  for (let i = 1; i < hourlyTimeline.length; i++) {
+    if (hourlyTimeline[i].minuteOfDay - hourlyTimeline[i - 1].minuteOfDay > stepCoverageMinutes) {
+      hasGapBetweenPoints = true;
+      break;
+    }
+  }
+  const missingForecastHours =
+    hourlyTimeline.filter((h) => !h.dataAvailable).length +
+    Math.max(0, expectedSteps - hourlyTimeline.length);
+
   const validAqis = hourlyTimeline
     .map((h) => h.primaryAqi)
     .filter((v): v is number => v !== null);
@@ -404,8 +506,10 @@ export function optimizeSmartDay(input: SmartDayInput): SmartDayPlan {
 
   const summary: DailyEnvironmentalSummary = {
     targetDate,
+    temporalResolution,
     availableForecastHours: hourlyTimeline.filter((h) => h.dataAvailable).length,
-    missingForecastHours: hourlyTimeline.filter((h) => !h.dataAvailable).length,
+    missingForecastHours,
+    hasCoverageGaps: hasGapBetweenPoints || hourlyTimeline.some((h) => !h.dataAvailable),
     minAqi: validAqis.length > 0 ? Math.min(...validAqis) : null,
     maxAqi: validAqis.length > 0 ? Math.max(...validAqis) : null,
     avgAqi:
@@ -418,20 +522,29 @@ export function optimizeSmartDay(input: SmartDayInput): SmartDayPlan {
         : null,
     minTempC: validTemps.length > 0 ? Math.min(...validTemps) : null,
     maxTempC: validTemps.length > 0 ? Math.max(...validTemps) : null,
-    weatherCoverageCount: validTemps.length + validWinds.length > 0
-      ? hourlyTimeline.filter((h) => h.temperatureC !== null || h.windSpeedKmh !== null).length
-      : 0,
+    weatherCoverageCount: hourlyTimeline.filter(
+      (h) => h.temperatureC !== null || h.windSpeedKmh !== null
+    ).length,
     aqiMetricNote:
-      aqiScale === 'indian_cpcb'
-        ? 'Hourly forecast uses Copernicus CAMS US EPA AQI & PM2.5 estimates (official 24h CPCB NAQI requires ground station aggregation).'
-        : aqiScale === 'european_aqi'
-          ? 'Scored using Copernicus CAMS European EEA AQI hourly forecast.'
-          : 'Scored using Copernicus CAMS US EPA AQI hourly forecast.',
+      temporalResolution === 'three_hourly'
+        ? 'Scored using 3-hourly Copernicus CAMS intervals; rankings are heuristic relative estimates.'
+        : aqiScale === 'indian_cpcb'
+          ? 'Hourly forecast uses Copernicus CAMS US EPA AQI & PM2.5 estimates (official 24h CPCB NAQI requires ground station aggregation).'
+          : aqiScale === 'european_aqi'
+            ? 'Scored using Copernicus CAMS European EEA AQI hourly forecast.'
+            : 'Scored using Copernicus CAMS US EPA AQI hourly forecast.',
   };
 
-  // Evaluate each flexible activity
+  const validPoints = hourlyTimeline.filter((h) => h.dataAvailable);
   const recommendations: ActivityRecommendation[] = activities.map((activity) =>
-    evaluateActivity(activity, freeIntervals, blockedIntervals, hourlyTimeline, aqiScale, hasSensitiveGroup)
+    evaluateActivity(
+      activity,
+      freeIntervals,
+      blockedIntervals,
+      validPoints,
+      aqiScale,
+      hasSensitiveGroup
+    )
   );
 
   return {
@@ -447,7 +560,7 @@ function evaluateActivity(
   activity: FlexibleActivity,
   freeIntervals: TimeInterval[],
   blockedIntervals: TimeInterval[],
-  hourlyTimeline: HourlyScorePoint[],
+  validPoints: HourlyScorePoint[],
   aqiScale: AqiScale,
   hasSensitiveGroup: boolean
 ): ActivityRecommendation {
@@ -456,22 +569,23 @@ function evaluateActivity(
   const prefEnd = parseTimeToMinutes(activity.preferredEnd);
   const hasPreferred = prefStart !== null && prefEnd !== null && prefEnd > prefStart;
 
-  if (hourlyTimeline.length === 0 || hourlyTimeline.every((h) => !h.dataAvailable)) {
+  if (validPoints.length === 0) {
     return {
       activityId: activity.id,
       activityTitle: activity.title,
       durationMinutes: duration,
       status: 'insufficient_forecast_data',
+      metricUsed: 'unavailable',
+      isProxyEstimate: false,
       preferredWindowBlocked: false,
       preferredBlockReason: null,
       recommendedWindow: null,
       alternatives: [],
       explanation:
-        'Live hourly air-quality forecast data is unavailable for this date. SmartDay will not fabricate placeholder recommendations.',
+        'Live air-quality forecast data is unavailable for this date. SmartDay will not fabricate placeholder recommendations.',
     };
   }
 
-  // Check if preferred window is blocked by commitments or too short
   let preferredWindowBlocked = false;
   let preferredBlockReason: string | null = null;
   if (hasPreferred && prefStart !== null && prefEnd !== null) {
@@ -496,71 +610,109 @@ function evaluateActivity(
     }
   }
 
-  // Generate candidate windows in 30-minute increments inside free intervals
   const candidates: ScoredWindow[] = [];
   const stepMin = 30;
-  const intensityAdjustment = activity.intensity === 'vigorous' ? -5 : activity.intensity === 'light' ? 2 : 0;
+  const intensityAdjustment =
+    activity.intensity === 'vigorous' ? -5 : activity.intensity === 'light' ? 2 : 0;
 
   for (const free of freeIntervals) {
     if (free.endMin - free.startMin < duration) continue;
     for (let startMin = free.startMin; startMin + duration <= free.endMin; startMin += stepMin) {
       const endMin = startMin + duration;
-      // Match forecast hours covering [startMin, endMin)
-      const coveringHours = hourlyTimeline.filter((h) => {
-        const hourStart = h.minuteOfDay;
-        const hourEnd = hourStart + 60;
-        return Math.max(hourStart, startMin) < Math.min(hourEnd, endMin);
-      });
 
-      if (coveringHours.length === 0 || coveringHours.some((h) => !h.dataAvailable)) {
+      // Priority 2: Require 100% continuous forecast coverage across [startMin, endMin)
+      const { fullyCovered, coveringPoints } = getCoveredMinutes(startMin, endMin, validPoints);
+      if (!fullyCovered || coveringPoints.length === 0) {
         continue;
       }
 
       const avgScoreRaw =
-        coveringHours.reduce((s, h) => s + (h.suitabilityScore ?? 0), 0) / coveringHours.length;
-      const suitabilityScore = Math.round(Math.max(0, Math.min(100, avgScoreRaw + intensityAdjustment)));
+        coveringPoints.reduce((s, h) => s + (h.heuristicScore ?? 0), 0) / coveringPoints.length;
+      const heuristicScore = Math.round(
+        Math.max(0, Math.min(100, avgScoreRaw + intensityAdjustment))
+      );
 
-      const aqis = coveringHours.map((h) => h.primaryAqi).filter((v): v is number => v !== null);
-      const pm25s = coveringHours.map((h) => h.pm2_5).filter((v): v is number => v !== null);
-      const winds = coveringHours.map((h) => h.windSpeedKmh).filter((v): v is number => v !== null);
-      const temps = coveringHours.map((h) => h.temperatureC).filter((v): v is number => v !== null);
-      const precips = coveringHours
+      const aqis = coveringPoints
+        .map((h) => h.primaryAqi)
+        .filter((v): v is number => v !== null);
+      const pm25s = coveringPoints.map((h) => h.pm2_5).filter((v): v is number => v !== null);
+      const winds = coveringPoints
+        .map((h) => h.windSpeedKmh)
+        .filter((v): v is number => v !== null);
+      const temps = coveringPoints
+        .map((h) => h.temperatureC)
+        .filter((v): v is number => v !== null);
+      const precips = coveringPoints
         .map((h) => h.precipitationMm)
         .filter((v): v is number => v !== null);
 
-      const avgAqi = aqis.length > 0 ? Math.round(aqis.reduce((s, v) => s + v, 0) / aqis.length) : null;
-      const maxAqi = aqis.length > 0 ? Math.max(...aqis) : null;
+      const hasProxyPoint = coveringPoints.some((h) => h.isProxyEstimate);
+      const metricUsed: ScoreMetricUsed =
+        aqis.length === coveringPoints.length
+          ? coveringPoints[0].aqiSourceMetric
+          : hasProxyPoint || pm25s.length > 0
+            ? 'pm2_5_proxy'
+            : coveringPoints[0].aqiSourceMetric;
+      const isProxyEstimate = metricUsed === 'pm2_5_proxy';
+
+      // Never report AQI if any covering hour fell back to PM2.5 proxy without an AQI index
+      const avgAqi =
+        !isProxyEstimate && aqis.length > 0
+          ? Math.round(aqis.reduce((s, v) => s + v, 0) / aqis.length)
+          : null;
+      const maxAqi = !isProxyEstimate && aqis.length > 0 ? Math.max(...aqis) : null;
+
       const avgPm25 =
-        pm25s.length > 0 ? Number((pm25s.reduce((s, v) => s + v, 0) / pm25s.length).toFixed(1)) : null;
+        pm25s.length > 0
+          ? Number((pm25s.reduce((s, v) => s + v, 0) / pm25s.length).toFixed(1))
+          : null;
       const avgWindKmh =
-        winds.length > 0 ? Number((winds.reduce((s, v) => s + v, 0) / winds.length).toFixed(1)) : null;
+        winds.length > 0
+          ? Number((winds.reduce((s, v) => s + v, 0) / winds.length).toFixed(1))
+          : null;
       const avgTempC =
-        temps.length > 0 ? Number((temps.reduce((s, v) => s + v, 0) / temps.length).toFixed(1)) : null;
+        temps.length > 0
+          ? Number((temps.reduce((s, v) => s + v, 0) / temps.length).toFixed(1))
+          : null;
       const maxPrecipitationMm = precips.length > 0 ? Math.max(...precips) : null;
 
       const withinPreferredRange = Boolean(
-        hasPreferred && prefStart !== null && prefEnd !== null && startMin >= prefStart && endMin <= prefEnd
+        hasPreferred &&
+          prefStart !== null &&
+          prefEnd !== null &&
+          startMin >= prefStart &&
+          endMin <= prefEnd
       );
 
-      const elevatedThreshold = aqiScale === 'european_aqi' ? 60 : 120;
-      const cautionNote =
-        maxAqi !== null && maxAqi > elevatedThreshold
+      const elevatedAqiThreshold = aqiScale === 'european_aqi' ? 60 : 120;
+      const elevatedPm25Threshold = 55;
+      const isElevated =
+        (maxAqi !== null && maxAqi > elevatedAqiThreshold) ||
+        (avgPm25 !== null && avgPm25 > elevatedPm25Threshold);
+
+      const cautionNote = isElevated
+        ? maxAqi !== null
           ? `Forecasted AQI peaks at ${maxAqi} during this window; reduce exertion or shorten outdoor exposure${
               hasSensitiveGroup ? ' (sensitive household members present)' : ''
             }.`
-          : null;
+          : `Forecasted PM2.5 averages ${avgPm25} µg/m³ (proxy estimate); reduce exertion or shorten outdoor exposure${
+              hasSensitiveGroup ? ' (sensitive household members present)' : ''
+            }.`
+        : null;
 
       const windNote =
         avgWindKmh !== null
           ? avgWindKmh >= 10
-            ? `with favorable dispersion (${avgWindKmh} km/h wind)`
+            ? `with stronger dispersion (${avgWindKmh} km/h wind)`
             : avgWindKmh < 6
               ? `though light wind (${avgWindKmh} km/h) limits dispersion`
               : `with moderate wind (${avgWindKmh} km/h)`
           : 'with weather dispersion data unavailable';
 
-      const aqiText = avgAqi !== null ? `average forecasted AQI ${avgAqi}` : 'lower relative PM2.5';
-      const reason = `Relatively cleaner ${duration}-minute window (${aqiText}) ${windNote}.`;
+      const metricText = isProxyEstimate
+        ? `PM2.5 proxy estimate (avg ${avgPm25 ?? '—'} µg/m³; no AQI index)`
+        : `average forecasted AQI ${avgAqi ?? '—'}`;
+      const reason = `Relatively cleaner ${duration}-minute window (${metricText}) ${windNote}.`;
 
       candidates.push({
         start: formatMinutesToTime(startMin),
@@ -568,7 +720,9 @@ function evaluateActivity(
         startMin,
         endMin,
         durationMinutes: duration,
-        suitabilityScore,
+        heuristicScore,
+        metricUsed,
+        isProxyEstimate,
         avgAqi,
         maxAqi,
         avgPm25,
@@ -583,54 +737,58 @@ function evaluateActivity(
   }
 
   if (candidates.length === 0) {
+    const hasFreeSpace = freeIntervals.some((f) => f.endMin - f.startMin >= duration);
     return {
       activityId: activity.id,
       activityTitle: activity.title,
       durationMinutes: duration,
-      status: 'no_available_windows',
+      status: hasFreeSpace ? 'insufficient_forecast_data' : 'no_available_windows',
+      metricUsed: validPoints[0].aqiSourceMetric,
+      isProxyEstimate: validPoints.some((p) => p.isProxyEstimate),
       preferredWindowBlocked,
       preferredBlockReason,
       recommendedWindow: null,
       alternatives: [],
-      explanation: `No ${duration}-minute conflict-free window with valid forecast coverage is available between 05:00 and 22:00.`,
+      explanation: hasFreeSpace
+        ? `Available free intervals lack continuous ${duration}-minute forecast coverage (missing or gapped hours).`
+        : `No ${duration}-minute conflict-free window is available between 05:00 and 22:00.`,
     };
   }
 
-  // Sort by highest suitabilityScore, preferring preferred-range ties and earlier start times
   candidates.sort(
     (a, b) =>
-      b.suitabilityScore - a.suitabilityScore ||
+      b.heuristicScore - a.heuristicScore ||
       Number(b.withinPreferredRange) - Number(a.withinPreferredRange) ||
       a.startMin - b.startMin
   );
 
   const best = candidates[0];
-
-  // Pick up to 3 distinct non-overlapping (or >= 60 min shifted) alternatives
   const alternatives: ScoredWindow[] = [];
   for (let i = 1; i < candidates.length && alternatives.length < 3; i++) {
     const c = candidates[i];
-    const tooClose = [best, ...alternatives].some((chosen) => Math.abs(chosen.startMin - c.startMin) < 60);
+    const tooClose = [best, ...alternatives].some(
+      (chosen) => Math.abs(chosen.startMin - c.startMin) < 60
+    );
     if (!tooClose) {
       alternatives.push(c);
     }
   }
 
-  const elevatedThreshold = aqiScale === 'european_aqi' ? 60 : 120;
-  const isElevated = best.maxAqi !== null && best.maxAqi > elevatedThreshold;
-
+  const isElevated = best.cautionNote !== null;
   const explanationParts: string[] = [];
   if (preferredWindowBlocked && preferredBlockReason) {
     explanationParts.push(preferredBlockReason);
   }
   explanationParts.push(
-    `${best.start}–${best.end} ranks highest among conflict-free windows (score ${best.suitabilityScore}/100, ${
-      best.avgAqi !== null ? `avg AQI ${best.avgAqi}` : 'PM2.5-based estimate'
+    `${best.start}–${best.end} ranks highest among conflict-free windows (heuristic rank ${best.heuristicScore}/100, ${
+      best.isProxyEstimate
+        ? `PM2.5 proxy avg ${best.avgPm25 ?? '—'} µg/m³`
+        : `avg AQI ${best.avgAqi ?? '—'}`
     }).`
   );
   if (isElevated) {
     explanationParts.push(
-      'Note: This is a relatively cleaner window compared to other hours today, not a pollution-free or risk-free period.'
+      'Note: This is a relatively cleaner window compared to other hours today, not a low-risk or pollution-free period.'
     );
   }
 
@@ -639,6 +797,8 @@ function evaluateActivity(
     activityTitle: activity.title,
     durationMinutes: duration,
     status: isElevated ? 'elevated_aqi_caution' : 'recommended',
+    metricUsed: best.metricUsed,
+    isProxyEstimate: best.isProxyEstimate,
     preferredWindowBlocked,
     preferredBlockReason,
     recommendedWindow: best,
