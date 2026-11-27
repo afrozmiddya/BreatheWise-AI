@@ -5,6 +5,19 @@
   SECRETS_SCAN_OMIT_KEYS = "RATE_LIMIT_WINDOW_MS"
 
 [[redirects]]
-  from = "/:page"
+  from = "/*"
   to = "/index.html"
   status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(self)"
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store"

@@ -182,8 +182,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (err instanceof Error && err.name === 'AbortError') {
       return sendError(res, 504, 'Upstream weather request timed out after 10 seconds');
     }
-    return sendError(res, 500, 'Failed to fetch weather forecast', {
-      message: err instanceof Error ? err.message : String(err),
-    });
+    const rawMsg = err instanceof Error ? err.message : 'Unknown error';
+    const sanitizedMsg = rawMsg
+      .replace(/(?:api[-_]?key|token|secret)=[^&\s]+/gi, '[CREDENTIAL_REDACTED]')
+      .replace(/https?:\/\/[^\s]+/gi, '[URL_REDACTED]')
+      .replace(/[A-Za-z]:\\[^\s]+|\/(?:[^\s/]+\/)+[^\s]+/g, '[PATH_REDACTED]');
+    console.error('[Weather API Error]', err instanceof Error ? err.name : 'Error', sanitizedMsg);
+    return sendError(res, 500, 'Failed to fetch weather forecast');
   }
 }
