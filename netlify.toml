@@ -5,7 +5,7 @@
   SECRETS_SCAN_OMIT_KEYS = "RATE_LIMIT_WINDOW_MS"
 
 [[redirects]]
-  from = "/*"
+  from = "/:page"
   to = "/index.html"
   status = 200
 
