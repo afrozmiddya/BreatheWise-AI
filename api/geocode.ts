@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { parseQueryParams, sendError, sendJson } from './lib/cors';
-import { checkRateLimit } from './lib/rateLimiter';
+import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
+import { checkRateLimit } from './lib/rateLimiter.ts';
 
 const GeocodeQuerySchema = z.object({
   name: z.string().trim().min(2, 'Search query must be at least 2 characters long').max(100),

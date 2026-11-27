@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import cpcbHandler, {
   calculateStationFreshness,
   parseCpcbDate,
@@ -7,6 +7,20 @@ import cpcbHandler, {
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 describe('Official CPCB API Integration & Security', () => {
+  const testCredential = 'not-a-real-cpcb-credential';
+
+  beforeEach(() => {
+    vi.stubEnv('CPCB_API_KEY', testCredential);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      records: [{ city: 'Kolkata', station: 'Test Station', pollutant_id: 'PM2.5', avg_value: 35 }],
+    })));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   function createMockResponse() {
     let statusCode = 200;
     const headers: Record<string, string> = {};
@@ -83,14 +97,13 @@ describe('Official CPCB API Integration & Security', () => {
     const res = createMockResponse();
     await cpcbHandler(req, res);
 
-    // Raw body and headers must never contain the secret key string
-    const secret = process.env.CPCB_API_KEY || '';
-    if (secret && secret.length > 10) {
-      expect(res._rawBody).not.toContain(secret);
-      for (const val of Object.values(res._headers)) {
-        expect(val).not.toContain(secret);
-      }
-    }
+    expect(res.statusCode).toBe(200);
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining(`api-key=${testCredential}`),
+      expect.anything()
+    );
+    expect(res._rawBody).not.toContain(testCredential);
+    expect(JSON.stringify(res._headers)).not.toContain(testCredential);
   });
 
   it('enforces that single hourly station snapshots cannot claim 24-hr official AQI', async () => {

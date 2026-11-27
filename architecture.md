@@ -26,9 +26,15 @@ BreatheWise AI is built as a **provenance-first environmental decision system**,
 | **Server State & Caching** | TanStack Query (`@tanstack/react-query`) | Stale-while-revalidate caching, explicit `dataUpdatedAt` freshness tracking, graceful retry/error states |
 | **Validation** | Zod | Runtime schema validation at every boundary: user input, upstream API responses, serverless requests, and Gemini JSON outputs |
 | **Charts & Maps** *(Phase 2+)* | Recharts + Leaflet (OpenStreetMap) | Accessible, responsive pollutant timelines and spatial grid context without paid map keys |
-| **Backend** | Vercel Serverless Functions (`api/*.ts`) | Zero-cost free tier, server-side secret isolation for `GEMINI_API_KEY`, request validation, rate limiting |
+| **Backend** | Node handlers (`api/*.ts`) served by Netlify Server or Vercel Functions | Server-side credential isolation, request validation, rate limiting |
 | **GenAI** *(Phase 4)* | `@google/genai` SDK | Official current Gemini SDK with structured JSON schema outputs (`responseMimeType: "application/json"`) |
 | **Testing** | Vitest + React Testing Library + Playwright | Fast unit/component testing for deterministic logic + end-to-end journey verification |
+
+### Netlify deployment
+
+Netlify publishes the Vite output from `dist` and serves `/api/*` through `netlify/server/index.ts`. The CPCB proxy reads `CPCB_API_KEY` on the server. Scope provider credentials to Functions when configuring Netlify environment variables, and never prefix them with `VITE_`. The Gemini assistant remains a planned integration and does not need a key to deploy the current app.
+
+Netlify's exact-value scan ignores only `RATE_LIMIT_WINDOW_MS`: it is a non-sensitive duration that can also appear in source and examples. API keys are not excluded, and smart detection remains enabled.
 
 ---
 
