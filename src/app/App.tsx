@@ -57,6 +57,7 @@ export function AppRoutes() {
           <Route path="/family" element={<FamilyPage />} />
           <Route path="/indoor-air" element={<IndoorAirPage />} />
           <Route path="/sustainability" element={<SustainabilityPage />} />
+          <Route path="/sustainable-choices" element={<Navigate to="/sustainability" replace />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/community" element={<CommunityPage />} />
           <Route path="/settings" element={<SettingsPage />} />

@@ -3,9 +3,18 @@ import { z } from 'zod';
 import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
 import { checkRateLimit } from './lib/rateLimiter.ts';
 
+const requiredCoord = (min: number, max: number) =>
+  z.preprocess(
+    (val) =>
+      val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
+        ? undefined
+        : val,
+    z.coerce.number().finite().min(min).max(max)
+  );
+
 const AirQualityQuerySchema = z.object({
-  latitude: z.coerce.number().min(-90).max(90),
-  longitude: z.coerce.number().min(-180).max(180),
+  latitude: requiredCoord(-90, 90),
+  longitude: requiredCoord(-180, 180),
   timezone: z.string().default('auto'),
   forecastDays: z.coerce.number().int().min(1).max(7).default(3),
 });

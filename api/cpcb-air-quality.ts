@@ -9,11 +9,20 @@ import { calculatePollutantSubIndex, type CpcbPollutantKey } from '../src/calcul
 /**
  * Zod validation schema for CPCB Air Quality query parameters
  */
+const optionalCoord = (min: number, max: number) =>
+  z.preprocess(
+    (val) =>
+      val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
+        ? undefined
+        : val,
+    z.coerce.number().finite().min(min).max(max).optional()
+  );
+
 const CpcbQuerySchema = z.object({
   city: z.string().trim().max(100).optional(),
   state: z.string().trim().max(100).optional(),
-  latitude: z.coerce.number().min(-90).max(90).optional(),
-  longitude: z.coerce.number().min(-180).max(180).optional(),
+  latitude: optionalCoord(-90, 90),
+  longitude: optionalCoord(-180, 180),
   radiusKm: z.coerce.number().min(1).max(200).default(50),
   limit: z.coerce.number().int().min(1).max(100).default(100),
   offset: z.coerce.number().int().min(0).default(0),

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AppStateProvider } from '@/app/providers/AppContext';
+import { AppStateProvider, useAppState } from '@/app/providers/AppContext';
 import { FamilyPage } from '@/features/family/FamilyPage';
 import * as airQualityService from '@/services/air-quality/air-quality.service';
 import * as weatherService from '@/services/weather/weather.service';
@@ -172,8 +172,56 @@ describe('FamilyPage UI & Consent-Gated Persistence', () => {
     await user.click(screen.getByRole('button', { name: /Remove Dida/i }));
     expect(screen.queryByText('Dida')).not.toBeInTheDocument();
 
-    // Delete stored household profile
+    // Delete stored household profile (must reset Household Name input immediately without reload)
     await user.click(screen.getByRole('button', { name: /Delete Household Data/i }));
+    expect(window.localStorage.getItem('breathewise:family-profile:v1')).toBeNull();
+    expect(screen.getByLabelText(/Household Name/i)).toHaveValue('My Household');
+    expect(screen.getByText('Configured Members (0)')).toBeInTheDocument();
+  });
+
+  it('migrates session-only Family data when persistence consent is enabled and clears it when disabled', async () => {
+    function ConsentTestHarness() {
+      const { setPersistenceConsent, consent } = useAppState();
+      return (
+        <div>
+          <button type="button" onClick={() => setPersistenceConsent(!consent.persistenceEnabled)}>
+            {consent.persistenceEnabled ? 'Disable Consent' : 'Enable Consent'}
+          </button>
+          <Routes>
+            <Route path="*" element={<FamilyPage />} />
+          </Routes>
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <AppStateProvider>
+          <MemoryRouter>
+            <ConsentTestHarness />
+          </MemoryRouter>
+        </AppStateProvider>
+      </QueryClientProvider>
+    );
+
+    // Create session-only household name & member before consent
+    const hhInput = screen.getByLabelText(/Household Name/i);
+    await user.clear(hhInput);
+    await user.type(hhInput, 'Session Home');
+    await user.click(screen.getByRole('button', { name: /Save Name/i }));
+    await user.type(screen.getByLabelText(/Display Name/i), 'Aarav');
+    await user.click(screen.getByRole('button', { name: /Add Member/i }));
+    expect(window.localStorage.getItem('breathewise:family-profile:v1')).toBeNull();
+
+    // Grant consent -> session data migrates to localStorage
+    await user.click(screen.getByRole('button', { name: 'Enable Consent' }));
+    expect(window.localStorage.getItem('breathewise:family-profile:v1')).toContain('Session Home');
+    expect(window.localStorage.getItem('breathewise:family-profile:v1')).toContain('Aarav');
+
+    // Revoke consent -> stored profile is removed from localStorage
+    await user.click(screen.getByRole('button', { name: 'Disable Consent' }));
     expect(window.localStorage.getItem('breathewise:family-profile:v1')).toBeNull();
   });
 

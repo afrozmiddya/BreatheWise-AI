@@ -87,4 +87,11 @@ describe('AppShell & Navigation', () => {
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('SmartDay Planner');
     });
   });
+
+  it('redirects /sustainable-choices alias cleanly to /sustainability', async () => {
+    renderApp('/sustainable-choices');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sustainable Choices');
+    });
+  });
 });

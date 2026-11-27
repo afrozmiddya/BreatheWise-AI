@@ -21,20 +21,12 @@ import {
   type ExposureTier,
 } from '@/calculations/family-exposure';
 import { DATA_ATTRIBUTION } from '@/lib/constants';
-import {
-  clearStoredFamilyAlerts,
-  clearStoredFamilyProfile,
-  getDefaultFamilyHouseholdProfile,
-  readStoredFamilyAlerts,
-  readStoredFamilyProfile,
-  writeStoredFamilyAlerts,
-  writeStoredFamilyProfile,
-} from '@/lib/storage';
+import { clearStoredFamilyAlerts } from '@/lib/storage';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
 import { queryKeys } from '@/services/queryKeys';
 import { fetchWeather } from '@/services/weather/weather.service';
-import type { FamilyAlert, FamilyHouseholdProfile, FamilyMember } from '@/types';
+import type { FamilyMember } from '@/types';
 import {
   Badge,
   Button,
@@ -65,20 +57,19 @@ const TIER_BADGES: Record<ExposureTier, { label: string; tone: BadgeTone }> = {
 };
 
 export function FamilyPage() {
-  const { location, household, consent } = useAppState();
+  const {
+    location,
+    household,
+    consent,
+    familyProfile,
+    updateFamilyProfile,
+    familyAlerts: alertHistory,
+    updateFamilyAlerts,
+    deleteFamilyData,
+  } = useAppState();
   const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
 
-  const [familyProfile, setFamilyProfile] = useState<FamilyHouseholdProfile>(
-    () => readStoredFamilyProfile() ?? getDefaultFamilyHouseholdProfile()
-  );
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  const [alertHistory, setAlertHistory] = useState<FamilyAlert[]>(() => readStoredFamilyAlerts());
-
-  const persistProfileIfConsented = (next: FamilyHouseholdProfile) => {
-    if (consent.persistenceEnabled) {
-      writeStoredFamilyProfile(next);
-    }
-  };
 
   // Shared React Query caches (matching OverviewPage keys)
   const {
@@ -179,14 +170,8 @@ export function FamilyPage() {
   // Append newly generated alerts to real alert history without duplicating IDs
   useEffect(() => {
     if (!location || currentAlerts.length === 0) return;
-    setAlertHistory((prev) => {
-      const next = mergeAlertHistory(prev, currentAlerts);
-      if (consent.persistenceEnabled) {
-        writeStoredFamilyAlerts(next);
-      }
-      return next;
-    });
-  }, [currentAlerts, location, consent.persistenceEnabled]);
+    updateFamilyAlerts((prev) => mergeAlertHistory(prev, currentAlerts));
+  }, [currentAlerts, location, updateFamilyAlerts]);
 
   const handleRefreshAll = () => {
     refetchAqi();
@@ -195,15 +180,11 @@ export function FamilyPage() {
   };
 
   const handleUpdateHouseholdName = (householdName: string) => {
-    setFamilyProfile((prev) => {
-      const next = {
-        ...prev,
-        householdName,
-        updatedAt: new Date().toISOString(),
-      };
-      persistProfileIfConsented(next);
-      return next;
-    });
+    updateFamilyProfile((prev) => ({
+      ...prev,
+      householdName,
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleAddMember = (memberInput: Omit<FamilyMember, 'id'>) => {
@@ -212,65 +193,46 @@ export function FamilyPage() {
         ? crypto.randomUUID()
         : `member-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const newMember: FamilyMember = { id, ...memberInput };
-    setFamilyProfile((prev) => {
-      const next = {
-        ...prev,
-        members: [...prev.members, newMember],
-        updatedAt: new Date().toISOString(),
-      };
-      persistProfileIfConsented(next);
-      return next;
-    });
+    updateFamilyProfile((prev) => ({
+      ...prev,
+      members: [...prev.members, newMember],
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleUpdateMember = (updated: FamilyMember) => {
-    setFamilyProfile((prev) => {
-      const next = {
-        ...prev,
-        members: prev.members.map((m) => (m.id === updated.id ? updated : m)),
-        updatedAt: new Date().toISOString(),
-      };
-      persistProfileIfConsented(next);
-      return next;
-    });
+    updateFamilyProfile((prev) => ({
+      ...prev,
+      members: prev.members.map((m) => (m.id === updated.id ? updated : m)),
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleRemoveMember = (memberId: string) => {
-    setFamilyProfile((prev) => {
-      const next = {
-        ...prev,
-        members: prev.members.filter((m) => m.id !== memberId),
-        updatedAt: new Date().toISOString(),
-      };
-      persistProfileIfConsented(next);
-      return next;
-    });
+    updateFamilyProfile((prev) => ({
+      ...prev,
+      members: prev.members.filter((m) => m.id !== memberId),
+      updatedAt: new Date().toISOString(),
+    }));
     if (selectedMemberId === memberId) {
       setSelectedMemberId(null);
     }
   };
 
   const handleDeleteStoredProfile = () => {
-    clearStoredFamilyProfile();
-    clearStoredFamilyAlerts();
-    setFamilyProfile(getDefaultFamilyHouseholdProfile());
+    deleteFamilyData();
     setSelectedMemberId(null);
-    setAlertHistory([]);
   };
 
   const handleMarkAlertRead = (alertId: string) => {
-    setAlertHistory((prev) => {
-      const next = prev.map((item) => (item.id === alertId ? { ...item, read: true } : item));
-      if (consent.persistenceEnabled) {
-        writeStoredFamilyAlerts(next);
-      }
-      return next;
-    });
+    updateFamilyAlerts((prev) =>
+      prev.map((item) => (item.id === alertId ? { ...item, read: true } : item))
+    );
   };
 
   const handleClearAlertHistory = () => {
     clearStoredFamilyAlerts();
-    setAlertHistory([]);
+    updateFamilyAlerts(() => []);
   };
 
   const visibleMemberGuidance = selectedMemberId

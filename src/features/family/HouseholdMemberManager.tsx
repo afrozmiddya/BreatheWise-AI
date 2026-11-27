@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Briefcase,
@@ -98,6 +98,10 @@ export function HouseholdMemberManager({
   const [activityPattern, setActivityPattern] = useState<ActivityPattern>('mixed_outdoor');
   const [formError, setFormError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setNameInput(profile.householdName);
+  }, [profile.householdName]);
+
   const resetForm = () => {
     setEditingMemberId(null);
     setDisplayName('');
@@ -170,7 +174,10 @@ export function HouseholdMemberManager({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={onDeleteStoredProfile}
+              onClick={() => {
+                resetForm();
+                onDeleteStoredProfile();
+              }}
               leftIcon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
             >
               Delete Household Data

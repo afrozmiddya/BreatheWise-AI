@@ -9,20 +9,29 @@ import {
 } from 'react';
 import type {
   AqiScale,
+  FamilyAlert,
+  FamilyHouseholdProfile,
   HouseholdProfile,
   LocalStorageConsent,
   SelectedLocation,
 } from '@/types';
 import {
   clearAllLocalData,
+  clearStoredFamilyAlerts,
+  clearStoredFamilyProfile,
+  getDefaultFamilyHouseholdProfile,
   getDefaultHouseholdProfile,
   readConsent,
   readStoredAqiScale,
+  readStoredFamilyAlerts,
+  readStoredFamilyProfile,
   readStoredHousehold,
   readStoredLocation,
   readStoredTheme,
   writeConsent,
   writeStoredAqiScale,
+  writeStoredFamilyAlerts,
+  writeStoredFamilyProfile,
   writeStoredHousehold,
   writeStoredLocation,
   writeStoredTheme,
@@ -39,6 +48,11 @@ interface AppContextValue {
   setLocation: (loc: SelectedLocation | null) => void;
   household: HouseholdProfile;
   updateHousehold: (updater: (prev: HouseholdProfile) => HouseholdProfile) => void;
+  familyProfile: FamilyHouseholdProfile;
+  updateFamilyProfile: (updater: (prev: FamilyHouseholdProfile) => FamilyHouseholdProfile) => void;
+  familyAlerts: FamilyAlert[];
+  updateFamilyAlerts: (updater: (prev: FamilyAlert[]) => FamilyAlert[]) => void;
+  deleteFamilyData: () => void;
   setAqiScale: (scale: AqiScale) => void;
   clearLocalData: () => void;
 }
@@ -59,6 +73,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       preferredAqiScale: readStoredAqiScale(),
     };
   });
+  const [familyProfile, setFamilyProfileState] = useState<FamilyHouseholdProfile>(
+    () => readStoredFamilyProfile() ?? getDefaultFamilyHouseholdProfile()
+  );
+  const [familyAlerts, setFamilyAlertsState] = useState<FamilyAlert[]>(() =>
+    readStoredFamilyAlerts()
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -85,9 +105,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (enabled) {
         writeStoredLocation(location);
         writeStoredHousehold(household);
+        if (familyProfile.updatedAt !== null || familyProfile.members.length > 0) {
+          writeStoredFamilyProfile(familyProfile);
+        }
+        if (familyAlerts.length > 0) {
+          writeStoredFamilyAlerts(familyAlerts);
+        }
       }
     },
-    [household, location]
+    [familyAlerts, familyProfile, household, location]
   );
 
   const setLocation = useCallback((loc: SelectedLocation | null) => {
@@ -114,10 +140,41 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [updateHousehold]
   );
 
+  const updateFamilyProfile = useCallback(
+    (updater: (prev: FamilyHouseholdProfile) => FamilyHouseholdProfile) => {
+      setFamilyProfileState((prev) => {
+        const next = updater(prev);
+        writeStoredFamilyProfile(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const updateFamilyAlerts = useCallback(
+    (updater: (prev: FamilyAlert[]) => FamilyAlert[]) => {
+      setFamilyAlertsState((prev) => {
+        const next = updater(prev);
+        writeStoredFamilyAlerts(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const deleteFamilyData = useCallback(() => {
+    clearStoredFamilyProfile();
+    clearStoredFamilyAlerts();
+    setFamilyProfileState(getDefaultFamilyHouseholdProfile());
+    setFamilyAlertsState([]);
+  }, []);
+
   const clearLocalData = useCallback(() => {
     clearAllLocalData();
     setLocationState(null);
     setHouseholdState(getDefaultHouseholdProfile());
+    setFamilyProfileState(getDefaultFamilyHouseholdProfile());
+    setFamilyAlertsState([]);
     setConsentState({ persistenceEnabled: false, consentedAt: null });
   }, []);
 
@@ -132,12 +189,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setLocation,
       household,
       updateHousehold,
+      familyProfile,
+      updateFamilyProfile,
+      familyAlerts,
+      updateFamilyAlerts,
+      deleteFamilyData,
       setAqiScale,
       clearLocalData,
     }),
     [
       clearLocalData,
       consent,
+      deleteFamilyData,
+      familyAlerts,
+      familyProfile,
       household,
       location,
       setAqiScale,
@@ -146,6 +211,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setTheme,
       theme,
       toggleTheme,
+      updateFamilyAlerts,
+      updateFamilyProfile,
       updateHousehold,
     ]
   );
