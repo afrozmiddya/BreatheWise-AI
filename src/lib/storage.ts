@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import {
   AqiScaleSchema,
+  FamilyAlertHistorySchema,
+  FamilyHouseholdProfileSchema,
   HouseholdProfileSchema,
   LocalStorageConsentSchema,
   SelectedLocationSchema,
   type AqiScale,
+  type FamilyAlert,
+  type FamilyHouseholdProfile,
   type HouseholdProfile,
   type LocalStorageConsent,
   type SelectedLocation,
@@ -19,6 +23,8 @@ const STORAGE_KEYS = {
   theme: 'breathewise:theme:v1',
   aqiScale: 'breathewise:aqi-scale:v1',
   smartDaySchedule: 'breathewise:smartday-schedule:v1',
+  familyProfile: 'breathewise:family-profile:v1',
+  familyAlerts: 'breathewise:family-alerts:v1',
 } as const;
 
 export type ThemeMode = 'dark' | 'light';
@@ -224,5 +230,95 @@ export function writeStoredSmartDaySchedule(schedule: StoredSmartDaySchedule): v
     window.localStorage.setItem(STORAGE_KEYS.smartDaySchedule, JSON.stringify(payload));
   } catch {
     // Ignore validation or storage quota errors
+  }
+}
+
+export function getDefaultFamilyHouseholdProfile(): FamilyHouseholdProfile {
+  return {
+    version: 1,
+    householdName: 'My Household',
+    members: [],
+    updatedAt: null,
+  };
+}
+
+export function readStoredFamilyProfile(): FamilyHouseholdProfile | null {
+  if (!readConsent().persistenceEnabled) return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.familyProfile);
+    if (!raw) return null;
+    const parsed = FamilyHouseholdProfileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      window.localStorage.removeItem(STORAGE_KEYS.familyProfile);
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.familyProfile);
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  }
+}
+
+export function writeStoredFamilyProfile(profile: FamilyHouseholdProfile): void {
+  if (!readConsent().persistenceEnabled) return;
+  try {
+    const payload = FamilyHouseholdProfileSchema.parse(profile);
+    window.localStorage.setItem(STORAGE_KEYS.familyProfile, JSON.stringify(payload));
+  } catch {
+    // Ignore validation or storage quota errors
+  }
+}
+
+export function clearStoredFamilyProfile(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEYS.familyProfile);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readStoredFamilyAlerts(): FamilyAlert[] {
+  if (!readConsent().persistenceEnabled) return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.familyAlerts);
+    if (!raw) return [];
+    const parsed = FamilyAlertHistorySchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      window.localStorage.removeItem(STORAGE_KEYS.familyAlerts);
+      return [];
+    }
+    return parsed.data.alerts;
+  } catch {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.familyAlerts);
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  }
+}
+
+export function writeStoredFamilyAlerts(alerts: FamilyAlert[]): void {
+  if (!readConsent().persistenceEnabled) return;
+  try {
+    const payload = FamilyAlertHistorySchema.parse({
+      version: 1,
+      alerts: alerts.slice(0, 50),
+    });
+    window.localStorage.setItem(STORAGE_KEYS.familyAlerts, JSON.stringify(payload));
+  } catch {
+    // Ignore validation or storage quota errors
+  }
+}
+
+export function clearStoredFamilyAlerts(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEYS.familyAlerts);
+  } catch {
+    // Ignore storage errors
   }
 }
