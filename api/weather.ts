@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { parseQueryParams, sendError, sendJson } from './lib/cors';
-import { checkRateLimit } from './lib/rateLimiter';
+import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
+import { checkRateLimit } from './lib/rateLimiter.ts';
 
 const WeatherQuerySchema = z.object({
   latitude: z.coerce.number().min(-90).max(90),

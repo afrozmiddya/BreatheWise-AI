@@ -2,9 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseQueryParams, sendError, sendJson } from './lib/cors';
-import { checkRateLimit } from './lib/rateLimiter';
-import { calculatePollutantSubIndex, type CpcbPollutantKey } from '../src/calculations/cpcb-aqi';
+import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
+import { checkRateLimit } from './lib/rateLimiter.ts';
+import { calculatePollutantSubIndex, type CpcbPollutantKey } from '../src/calculations/cpcb-aqi.ts';
 
 /**
  * Zod validation schema for CPCB Air Quality query parameters
