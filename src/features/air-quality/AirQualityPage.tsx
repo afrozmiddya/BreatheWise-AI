@@ -19,9 +19,9 @@ import { useAppState } from '@/app/providers/AppContext';
 import { classifyAqi, getAqiScaleShortLabel } from '@/calculations/aqi-scales';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
-import { fetchCpcbStations, type CpcbStationDetail } from '@/services/cpcb/cpcb.service';
+import { fetchStations } from '@/services/stations/stations.service';
 import { queryKeys } from '@/services/queryKeys';
-import type { AqiScale, SelectedLocation } from '@/types';
+import type { AqiScale, GroundStationReading, SelectedLocation } from '@/types';
 import {
   AqiBadge,
   Badge,
@@ -59,10 +59,6 @@ const WHO_GUIDELINES: Record<string, { guideline: string; label: string }> = {
 // ---------------------------------------------------------------------------
 // Pure helper functions (module scope — not inside the component)
 // ---------------------------------------------------------------------------
-
-function isIndianCoordinates(lat: number, lon: number): boolean {
-  return lat >= 6.5 && lat <= 37.5 && lon >= 68.0 && lon <= 97.5;
-}
 
 function getCpcbErrorMessage(error: unknown): string {
   if (!(error instanceof Error)) return 'An unexpected error occurred.';
@@ -165,7 +161,6 @@ export function AirQualityPage() {
   const [activeScaleTab, setActiveScaleTab] = useState<AqiScale>(household.preferredAqiScale);
   const [selectedStationIndex, setSelectedStationIndex] = useState(0);
 
-  const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
   const effectiveScale = activeScaleTab || household.preferredAqiScale;
 
   // 1. Open-Meteo Copernicus CAMS atmospheric model query
@@ -220,9 +215,9 @@ export function AirQualityPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  // 3. Official CPCB Ground Monitoring Stations query (India only)
+  // 3. Unified Ground Monitoring Stations query (CPCB in India, UK-AIR in UK, transparent no_provider elsewhere)
   const {
-    data: cpcbData,
+    data: stationData,
     isLoading: isCpcbLoading,
     isError: isCpcbError,
     error: cpcbError,
@@ -230,11 +225,11 @@ export function AirQualityPage() {
     isFetching: isCpcbFetching,
   } = useQuery({
     queryKey: location
-      ? queryKeys.cpcbStations(location.name, location.latitude, location.longitude)
-      : ['cpcb-stations', 'none'],
+      ? queryKeys.stations(location.latitude, location.longitude, location.name, 70)
+      : ['stations', 'none'],
     queryFn: ({ signal }) =>
       location
-        ? fetchCpcbStations(
+        ? fetchStations(
             {
               city: location.name,
               latitude: location.latitude,
@@ -244,24 +239,24 @@ export function AirQualityPage() {
             signal
           )
         : Promise.reject(new Error('No location')),
-    enabled: Boolean(location && isIndia),
+    enabled: Boolean(location),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
 
-  // Preserve last successful CPCB station list across refresh failures
-  const prevCpcbDataRef = useRef<CpcbStationDetail[] | null>(null);
+  // Preserve last successful station list across refresh failures
+  const prevCpcbDataRef = useRef<GroundStationReading[] | null>(null);
   useEffect(() => {
-    if (cpcbData?.stations && cpcbData.stations.length > 0) {
-      prevCpcbDataRef.current = cpcbData.stations;
+    if (stationData?.stations && stationData.stations.length > 0) {
+      prevCpcbDataRef.current = stationData.stations;
     }
-  }, [cpcbData]);
+  }, [stationData]);
 
   const handleRefresh = useCallback(() => {
     refetchAqi();
     refetchWeather();
-    if (isIndia) refetchCpcb();
-  }, [refetchAqi, refetchWeather, refetchCpcb, isIndia]);
+    refetchCpcb();
+  }, [refetchAqi, refetchWeather, refetchCpcb]);
 
   const handleSelectPreset = (preset: typeof PRESET_CITIES[number]) => {
     const loc: SelectedLocation = {
@@ -397,8 +392,10 @@ export function AirQualityPage() {
 
   const classification = classifyAqi(activeAqiValue, effectiveScale);
 
-  const stations: CpcbStationDetail[] = cpcbData?.stations ?? prevCpcbDataRef.current ?? [];
-  const currentStation: CpcbStationDetail | undefined = stations[selectedStationIndex] ?? stations[0];
+  const stations: GroundStationReading[] = stationData?.stations ?? prevCpcbDataRef.current ?? [];
+  const currentStation: GroundStationReading | undefined = stations[selectedStationIndex] ?? stations[0];
+  const isUkProvider = stationData?.provider === 'uk_air_defra';
+  const isNoGroundProvider = stationData?.providerStatus === 'no_provider';
 
   // ---------------------------------------------------------------------------
   // Render
@@ -421,9 +418,9 @@ export function AirQualityPage() {
               {location.regionLabel && (
                 <span className="text-xs text-slate-500">({location.regionLabel})</span>
               )}
-              {isIndia && stations.length > 0 && (
+              {stations.length > 0 && (
                 <Badge tone="emerald" className="text-[11px] whitespace-nowrap shrink-0">
-                  {stations.length} CPCB Stations
+                  {stations.length} {isUkProvider ? 'UK-AIR' : 'CPCB'} Stations
                 </Badge>
               )}
             </div>
@@ -455,39 +452,70 @@ export function AirQualityPage() {
         </div>
       </div>
 
-      {/* 3. Official CPCB Ground Station Telemetry (India only) */}
-      {isIndia && (
-        <Card accentTop className="border-teal-500/40">
-          <CardHeader className="border-b border-[var(--border-subtle)] bg-teal-500/5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 mb-1">
-                  <Building2 className="h-5 w-5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-                  <CardTitle className="text-lg">Official CPCB Ground Monitoring Stations</CardTitle>
-                  <Badge tone="emerald" className="whitespace-nowrap shrink-0">data.gov.in · CAAQMS</Badge>
-                </div>
-                <CardDescription>
-                  Real ground-level telemetry from official Central and State Pollution Control Board analyzers.
-                </CardDescription>
+      {/* 3. Ground Station Telemetry (CPCB in India, UK-AIR in UK, honest no_provider elsewhere) */}
+      <Card accentTop className="border-teal-500/40">
+        <CardHeader className="border-b border-[var(--border-subtle)] bg-teal-500/5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <Building2 className="h-5 w-5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                <CardTitle className="text-lg">
+                  {isCpcbLoading || !stationData
+                    ? 'Ground Monitoring Station Discovery'
+                    : isUkProvider
+                      ? 'UK DEFRA UK-AIR Ground Monitoring Stations'
+                      : isNoGroundProvider
+                        ? 'Ground Monitoring Station Discovery'
+                        : 'Official CPCB Ground Monitoring Stations'}
+                </CardTitle>
+                <Badge
+                  tone={isCpcbLoading || !stationData || isNoGroundProvider ? 'slate' : 'emerald'}
+                  className="whitespace-nowrap shrink-0"
+                >
+                  {isCpcbLoading || !stationData
+                    ? 'Detecting Regional Network'
+                    : isUkProvider
+                      ? 'UK-AIR SOS v1 · OGL'
+                      : isNoGroundProvider
+                        ? 'CAMS Model Region'
+                        : 'data.gov.in · CAAQMS'}
+                </Badge>
+                {!isCpcbLoading && stationData?.dataCompleteness === 'partial' && (
+                  <Badge tone="amber" className="whitespace-nowrap shrink-0">
+                    Partial Coverage
+                  </Badge>
+                )}
               </div>
-
-              {/* Status indicator in header */}
-              {isCpcbError ? (
-                <Badge tone="rose">Data Unavailable</Badge>
-              ) : isCpcbLoading || isCpcbFetching ? (
-                <span className="text-xs text-slate-500 flex items-center gap-1.5">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Connecting to CPCB feed…
-                </span>
-              ) : stations.length > 0 ? (
-                <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
-                  {stations.length} Active Stations Found
-                </span>
-              ) : (
-                <Badge tone="slate">No CAAQMS in radius</Badge>
-              )}
+              <CardDescription>
+                {isCpcbLoading || !stationData
+                  ? 'Querying regional ground monitoring station telemetry…'
+                  : isUkProvider
+                    ? 'Real ground-level sensor concentrations from UK DEFRA Automatic Urban and Rural Network (AURN).'
+                    : isNoGroundProvider
+                      ? 'No regional ground-station provider is configured for these coordinates.'
+                      : 'Real ground-level telemetry from official Central and State Pollution Control Board analyzers.'}
+              </CardDescription>
             </div>
-          </CardHeader>
+
+            {/* Status indicator in header */}
+            {isCpcbError ? (
+              <Badge tone="rose">Data Unavailable</Badge>
+            ) : isCpcbLoading || isCpcbFetching ? (
+              <span className="text-xs text-slate-500 flex items-center gap-1.5">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Connecting to ground-station feed…
+              </span>
+            ) : isNoGroundProvider ? (
+              <Badge tone="slate">No Regional Ground Provider</Badge>
+            ) : stations.length > 0 ? (
+              <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
+                {stations.length} Active Stations Found
+              </span>
+            ) : (
+              <Badge tone="slate">No stations in {stationData?.searchRadiusKm ?? 70} km</Badge>
+            )}
+          </div>
+        </CardHeader>
 
           <CardContent className="pt-5 space-y-5">
             {/* CPCB error state */}
@@ -496,7 +524,7 @@ export function AirQualityPage() {
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-rose-500 shrink-0" />
                   <span className="text-sm font-semibold text-rose-700 dark:text-rose-400">
-                    Unable to Fetch CPCB Data
+                    Unable to Fetch Ground Station Data
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -565,7 +593,7 @@ export function AirQualityPage() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
-                        {currentStation.city}, {currentStation.state}
+                        {currentStation.city}, {currentStation.region}
                         {currentStation.latitude !== null && currentStation.longitude !== null
                           ? ` • Coordinates: ${currentStation.latitude}° N, ${currentStation.longitude}° E`
                           : ''}
@@ -643,13 +671,12 @@ export function AirQualityPage() {
               </>
             ) : !isCpcbLoading && !isCpcbError ? (
               <div className="text-center py-6 text-xs text-slate-500">
-                No active ground monitoring stations were reported for this city/radius in the current CPCB
-                cycle. Displaying Copernicus CAMS regional model estimates below.
+                {stationData?.message ??
+                  'No active ground monitoring stations were reported within the search radius. Absence of station data does not imply clean air — refer to Copernicus CAMS regional model estimates below.'}
               </div>
             ) : null}
           </CardContent>
         </Card>
-      )}
 
       {/* 4. Regional CAMS Model Estimate Hero Banner */}
       <Card accentTop className="overflow-hidden">

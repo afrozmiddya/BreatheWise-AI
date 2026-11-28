@@ -26,6 +26,7 @@ export const CpcbStationDetailSchema = z.object({
   longitude: z.number().nullable(),
   distanceKm: z.number().nullable(),
   lastUpdate: z.string(),
+  observedAt: z.string().nullable().optional(),
   freshness: z.enum(['fresh', 'aging', 'stale', 'unavailable']),
   pollutants: z.array(CpcbPollutantReadingSchema),
   officialAqi: z.number().nullable(),
@@ -43,6 +44,8 @@ export const CpcbResponseSchema = z.object({
   stationCount: z.number(),
   city: z.string().nullable(),
   state: z.string().nullable(),
+  radiusKm: z.number().optional(),
+  dataCompleteness: z.enum(['complete', 'partial', 'unknown']).optional(),
   matchedCoordinates: z
     .object({
       latitude: z.number(),

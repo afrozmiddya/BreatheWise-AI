@@ -32,7 +32,7 @@ import {
 } from '@/lib/storage';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
-import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
+import { fetchStations } from '@/services/stations/stations.service';
 import { queryKeys } from '@/services/queryKeys';
 import type { HouseholdProfile, SelectedLocation } from '@/types';
 import {
@@ -202,11 +202,11 @@ export function SmartDayPage() {
 
   const { data: cpcbData } = useQuery({
     queryKey: location
-      ? queryKeys.cpcbStations(location.name, location.latitude, location.longitude)
-      : ['cpcb-stations', 'none'],
+      ? queryKeys.stations(location.latitude, location.longitude, location.name, 70)
+      : ['stations', 'none'],
     queryFn: ({ signal }) =>
       location
-        ? fetchCpcbStations(
+        ? fetchStations(
             {
               city: location.name,
               latitude: location.latitude,

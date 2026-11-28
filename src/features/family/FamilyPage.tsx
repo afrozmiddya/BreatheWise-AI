@@ -23,7 +23,7 @@ import {
 import { DATA_ATTRIBUTION } from '@/lib/constants';
 import { clearStoredFamilyAlerts } from '@/lib/storage';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
-import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
+import { fetchStations } from '@/services/stations/stations.service';
 import { queryKeys } from '@/services/queryKeys';
 import { fetchWeather } from '@/services/weather/weather.service';
 import type { FamilyMember } from '@/types';
@@ -120,17 +120,17 @@ export function FamilyPage() {
   });
 
   const {
-    data: cpcbData,
-    isLoading: isCpcbLoading,
-    isError: isCpcbError,
-    refetch: refetchCpcb,
+    data: stationsData,
+    isLoading: isStationsLoading,
+    isError: isStationsError,
+    refetch: refetchStations,
   } = useQuery({
     queryKey: location
-      ? queryKeys.cpcbStations(location.name, location.latitude, location.longitude)
-      : ['cpcb-stations', 'none'],
+      ? queryKeys.stations(location.latitude, location.longitude, location.name, 70)
+      : ['stations', 'none'],
     queryFn: ({ signal }) =>
       location
-        ? fetchCpcbStations(
+        ? fetchStations(
             {
               city: location.name,
               latitude: location.latitude,
@@ -140,23 +140,36 @@ export function FamilyPage() {
             signal
           )
         : Promise.reject(new Error('No location')),
-    enabled: Boolean(location && isIndia),
+    enabled: Boolean(location),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
 
-  const nearestStation = cpcbData?.stations && cpcbData.stations.length > 0 ? cpcbData.stations[0] : null;
+  const nearestStation =
+    stationsData?.stations && stationsData.stations.length > 0 ? stationsData.stations[0] : null;
+  const isCpcbStation = nearestStation?.provider === 'cpcb';
+  const isUkAirStation = nearestStation?.provider === 'uk_air_defra';
 
   const evaluation = useMemo(
     () =>
       evaluateFamilyExposure({
-        cpcbStation: nearestStation,
+        cpcbStation:
+          isCpcbStation && nearestStation
+            ? {
+                ...nearestStation,
+                state: nearestStation.region,
+                officialAqiStatus:
+                  nearestStation.officialAqiStatus === 'not_provided_by_network'
+                    ? 'unavailable'
+                    : nearestStation.officialAqiStatus,
+              }
+            : null,
         airQuality: aqiData ?? null,
         weather: weatherData ?? null,
         aqiScale: household.preferredAqiScale,
         familyProfile,
       }),
-    [nearestStation, aqiData, weatherData, household.preferredAqiScale, familyProfile]
+    [isCpcbStation, nearestStation, aqiData, weatherData, household.preferredAqiScale, familyProfile]
   );
 
   const currentAlerts = useMemo(() => {
@@ -176,7 +189,7 @@ export function FamilyPage() {
   const handleRefreshAll = () => {
     refetchAqi();
     refetchWeather();
-    if (isIndia) refetchCpcb();
+    refetchStations();
   };
 
   const handleUpdateHouseholdName = (householdName: string) => {
@@ -240,16 +253,18 @@ export function FamilyPage() {
     : evaluation.memberGuidance;
 
   const overallTierMeta = TIER_BADGES[evaluation.overallTier];
-  const bothProvidersFailed = Boolean(location && isAqiError && (!isIndia || isCpcbError));
-  const isInitialLoading = Boolean(location && isAqiLoading && (!isIndia || isCpcbLoading));
+  const bothProvidersFailed = Boolean(
+    location && isAqiError && (stationsData?.providerStatus === 'no_provider' || isStationsError)
+  );
+  const isInitialLoading = Boolean(location && isAqiLoading && isStationsLoading);
 
   return (
     <div className="space-y-6">
       {/* Data Provenance Bar */}
       {aqiData ? (
         <DataProvenanceBar provenance={aqiData.provenance} missingFields={aqiData.missingFields} />
-      ) : cpcbData?.provenance ? (
-        <DataProvenanceBar provenance={cpcbData.provenance} />
+      ) : stationsData?.provenance ? (
+        <DataProvenanceBar provenance={stationsData.provenance} />
       ) : (
         <DataProvenanceBar
           provenance={{
@@ -363,7 +378,11 @@ export function FamilyPage() {
               <span className="text-slate-500 block">Available Sources</span>
               <span className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100 block">
                 {[
-                  evaluation.cpcb.available ? 'CPCB Station' : null,
+                  evaluation.cpcb.available
+                    ? 'CPCB Station'
+                    : isUkAirStation
+                      ? 'UK-AIR Station'
+                      : null,
                   evaluation.cams.available ? 'CAMS Model' : null,
                 ]
                   .filter(Boolean)
@@ -397,28 +416,42 @@ export function FamilyPage() {
       {/* C. Environmental Conditions (Strictly Separated Sources) */}
       {location && (
         <div className="grid gap-6 lg:grid-cols-2">
-          {/* CPCB Ground-Station Card */}
+          {/* Ground-Station Observation Card */}
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
                   <Building2 className="h-4 w-4 text-teal-500" aria-hidden="true" />
-                  <span>CPCB Ground-Station Observation</span>
+                  <span>
+                    {isUkAirStation
+                      ? 'UK-AIR Ground-Station Observation'
+                      : isIndia
+                        ? 'CPCB Ground-Station Observation'
+                        : 'Ground-Station Observation'}
+                  </span>
                 </CardTitle>
-                <Badge tone={evaluation.cpcb.available ? 'emerald' : 'slate'}>
+                <Badge
+                  tone={
+                    evaluation.cpcb.available || (isUkAirStation && nearestStation)
+                      ? 'emerald'
+                      : 'slate'
+                  }
+                >
                   {evaluation.cpcb.available
                     ? `Freshness: ${evaluation.cpcb.freshness}`
-                    : isIndia
-                      ? 'Unavailable'
-                      : 'India Only'}
+                    : isUkAirStation && nearestStation
+                      ? `Freshness: ${nearestStation.freshness}`
+                      : stationsData?.providerStatus === 'no_provider'
+                        ? 'No Ground Provider'
+                        : 'Unavailable'}
                 </Badge>
               </div>
               <CardDescription>
                 {nearestStation
                   ? `${nearestStation.stationName} (${nearestStation.distanceKm ?? '—'} km away)`
-                  : isIndia
-                    ? 'No nearby CPCB ground station reading returned.'
-                    : 'CPCB monitoring stations apply to Indian coordinates only.'}
+                  : stationsData?.providerStatus === 'no_provider'
+                    ? 'No ground monitoring provider is configured for this region yet.'
+                    : 'No nearby ground station reading returned.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
@@ -453,10 +486,35 @@ export function FamilyPage() {
                     </p>
                   )}
                 </>
+              ) : isUkAirStation && nearestStation ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-lg border border-[var(--border-subtle)] p-2.5">
+                      <span className="text-slate-500 block">Official UK DAQI</span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                        Not Provided
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-subtle)] p-2.5">
+                      <span className="text-slate-500 block">PM2.5 / PM10 (µg/m³)</span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                        {nearestStation.pollutants.find((p) => p.key === 'pm2_5')?.avg ?? '—'} /{' '}
+                        {nearestStation.pollutants.find((p) => p.key === 'pm10')?.avg ?? '—'}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-slate-500">
+                    Type: UK-AIR DEFRA ground-station observation &bull; Timestamp:{' '}
+                    {nearestStation.lastUpdate || 'Unavailable'}
+                  </p>
+                  <p className="text-amber-600 dark:text-amber-400">
+                    {nearestStation.officialAqiNote}
+                  </p>
+                </>
               ) : (
                 <p className="text-slate-500">
-                  CPCB ground-station observations are unavailable for this query; model-based
-                  guidance continues independently when Open-Meteo/CAMS data is available.
+                  Ground-station observations are unavailable for this query; model-based guidance
+                  continues independently when Open-Meteo/CAMS data is available.
                 </p>
               )}
             </CardContent>

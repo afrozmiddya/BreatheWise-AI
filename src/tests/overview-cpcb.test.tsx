@@ -4,11 +4,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OverviewPage, resolveOverviewAqiDisplay } from '@/features/overview/OverviewPage';
 import { AppStateProvider } from '@/app/providers/AppContext';
-import type { AirQualitySnapshot } from '@/types';
-import type { CpcbResponse, CpcbStationDetail } from '@/services/cpcb/cpcb.service';
+import type { AirQualitySnapshot, GroundStationReading, StationDiscoveryResponse } from '@/types';
 import * as airQualityService from '@/services/air-quality/air-quality.service';
 import * as weatherService from '@/services/weather/weather.service';
-import * as cpcbService from '@/services/cpcb/cpcb.service';
+import * as stationsService from '@/services/stations/stations.service';
 
 const MOCK_AQI_SNAPSHOT: AirQualitySnapshot = {
   latitude: 22.5726,
@@ -35,16 +34,20 @@ const MOCK_AQI_SNAPSHOT: AirQualitySnapshot = {
   },
 };
 
-function makeStation(overrides: Partial<CpcbStationDetail> = {}): CpcbStationDetail {
+function makeStation(overrides: Partial<GroundStationReading> = {}): GroundStationReading {
   return {
+    provider: 'cpcb',
+    providerLabel: 'CPCB India',
+    sourceType: 'ground_station',
     stationId: 'victoria-kolkata-wbpcb',
     stationName: 'Victoria, Kolkata - WBPCB',
     city: 'Kolkata',
-    state: 'West Bengal',
+    region: 'West Bengal',
     country: 'India',
     latitude: 22.5448,
     longitude: 88.3426,
     distanceKm: 3.8,
+    observedAt: '2026-11-26T04:30:00.000Z',
     lastUpdate: '26-11-2026 10:00:00',
     freshness: 'fresh',
     pollutants: [],
@@ -54,6 +57,9 @@ function makeStation(overrides: Partial<CpcbStationDetail> = {}): CpcbStationDet
       'Official 24-hour CPCB AQI requires 16+ continuous hourly records per CPCB NAQI methodology.',
     indicativeHourlyAqi: 218,
     dominantPollutant: 'PM2.5 (Fine Particulates)',
+    dataCompleteness: 'complete',
+    attribution: 'Central Pollution Control Board (CPCB) / data.gov.in',
+    license: 'Government Open Data License - India',
     ...overrides,
   };
 }
@@ -147,15 +153,20 @@ describe('OverviewPage Indian CPCB AQI Display & Scale Isolation', () => {
     });
 
     it('displays station indicative hourly AQI and official-AQI-unavailable note when indian_cpcb is selected', async () => {
-      const cpcbResp: CpcbResponse = {
+      const stationsResp: StationDiscoveryResponse = {
         ok: true,
-        totalRecords: 1,
-        returnedRecords: 1,
+        provider: 'cpcb',
+        providerLabel: 'CPCB India',
+        providerStatus: 'ok',
+        dataCompleteness: 'complete',
+        searchRadiusKm: 70,
+        expandedRadiusKm: null,
         stationCount: 1,
-        city: 'Kolkata',
-        state: 'West Bengal',
         matchedCoordinates: { latitude: 22.5726, longitude: 88.3639 },
         stations: [makeStation()],
+        message: null,
+        attribution: 'Central Pollution Control Board (CPCB) / data.gov.in',
+        license: 'Government Open Data License - India',
         provenance: {
           source: 'Central Pollution Control Board (CPCB) / data.gov.in',
           attribution: 'CPCB',
@@ -166,7 +177,7 @@ describe('OverviewPage Indian CPCB AQI Display & Scale Isolation', () => {
           limitations: [],
         },
       };
-      vi.spyOn(cpcbService, 'fetchCpcbStations').mockResolvedValue(cpcbResp);
+      vi.spyOn(stationsService, 'fetchStations').mockResolvedValue(stationsResp);
 
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(

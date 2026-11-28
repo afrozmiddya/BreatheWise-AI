@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
+import { haversineDistanceKm } from './lib/geo.ts';
 import { checkRateLimit } from './lib/rateLimiter.ts';
+import { buildStationIdentity } from './lib/station-identity.ts';
 import { calculatePollutantSubIndex, type CpcbPollutantKey } from '../src/calculations/cpcb-aqi.ts';
+import type { DataCompleteness } from '../src/types/monitoring.ts';
 
-/**
- * Zod validation schema for CPCB Air Quality query parameters
- */
 const optionalCoord = (min: number, max: number) =>
   z.preprocess(
     (val) =>
@@ -18,17 +18,21 @@ const optionalCoord = (min: number, max: number) =>
     z.coerce.number().finite().min(min).max(max).optional()
   );
 
+/**
+ * Zod validation schema for CPCB Air Quality query parameters
+ */
 const CpcbQuerySchema = z.object({
   city: z.string().trim().max(100).optional(),
   state: z.string().trim().max(100).optional(),
   latitude: optionalCoord(-90, 90),
   longitude: optionalCoord(-180, 180),
-  radiusKm: z.coerce.number().min(1).max(200).default(50),
+  radiusKm: z.coerce.number().min(1).max(200).default(70),
   limit: z.coerce.number().int().min(1).max(100).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
 interface RawCpcbRecord {
+  station_id?: string | number;
   country?: string;
   state?: string;
   city?: string;
@@ -73,6 +77,7 @@ export interface NormalizedStation {
   longitude: number | null;
   distanceKm: number | null;
   lastUpdate: string;
+  observedAt: string | null;
   freshness: 'fresh' | 'aging' | 'stale' | 'unavailable';
   pollutants: NormalizedStationPollutant[];
   /**
@@ -88,6 +93,60 @@ export interface NormalizedStation {
    */
   indicativeHourlyAqi: number | null;
   dominantPollutant: string | null;
+}
+
+export interface CpcbDiscoveryResult {
+  ok: boolean;
+  totalRecords: number;
+  returnedRecords: number;
+  stationCount: number;
+  city: string | null;
+  state: string | null;
+  radiusKm: number;
+  dataCompleteness: DataCompleteness;
+  matchedCoordinates: { latitude: number; longitude: number } | null;
+  stations: NormalizedStation[];
+  provenance: {
+    source: string;
+    resourceId: string;
+    kind: 'live';
+    attribution: string;
+    fetchedAt: string;
+    dataTimestamp: string | null;
+    freshness: 'fresh' | 'aging' | 'stale' | 'unavailable';
+    limitations: string[];
+  };
+}
+
+const CITY_ALIASES: Record<string, string> = {
+  'new delhi': 'Delhi',
+  'delhi ncr': 'Delhi',
+  'national capital territory of delhi': 'Delhi',
+  bangalore: 'Bengaluru',
+  calcutta: 'Kolkata',
+  bombay: 'Mumbai',
+  madras: 'Chennai',
+  gurgaon: 'Gurugram',
+  pondicherry: 'Puducherry',
+  trivandrum: 'Thiruvananthapuram',
+  baroda: 'Vadodara',
+  banaras: 'Varanasi',
+  benares: 'Varanasi',
+};
+
+export function normalizeCpcbCityName(city: string | undefined): string | undefined {
+  if (!city) return undefined;
+  const trimmed = city.trim();
+  if (!trimmed) return undefined;
+  return CITY_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+const CPCB_CACHE_TTL_MS = 5 * 60 * 1000;
+const CPCB_MAX_PAGES = 6;
+const cpcbCache = new Map<string, { expiresAt: number; payload: CpcbDiscoveryResult }>();
+
+export function clearCpcbCache(): void {
+  cpcbCache.clear();
 }
 
 /**
@@ -115,23 +174,6 @@ function resolveCpcbApiKey(): string | null {
 }
 
 /**
- * Calculates Haversine distance in kilometers between two lat/lon coordinates
- */
-function haversineDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Earth radius in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Number((R * c).toFixed(1));
-}
-
-/**
  * Parses CPCB last_update date string (DD-MM-YYYY HH:mm:ss) explicitly in Asia/Kolkata (UTC+05:30).
  * Does not depend on the server machine's local timezone.
  */
@@ -148,14 +190,17 @@ export function parseCpcbDate(dateStr: string | null | undefined): Date | null {
   const secs = Number(match[6]);
 
   if (
-    month < 1 || month > 12 ||
-    day < 1 || day > 31 ||
-    hours > 23 || mins > 59 || secs > 59
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hours > 23 ||
+    mins > 59 ||
+    secs > 59
   ) {
     return null;
   }
 
-  // Validate no calendar rollover (e.g., 31-02-2026 -> Mar 3) using UTC
   const utcCheck = new Date(Date.UTC(year, month - 1, day, hours, mins, secs));
   if (
     utcCheck.getUTCFullYear() !== year ||
@@ -165,7 +210,6 @@ export function parseCpcbDate(dateStr: string | null | undefined): Date | null {
     return null;
   }
 
-  // IST (Asia/Kolkata) is permanently UTC+05:30 with no DST
   const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
   return new Date(utcCheck.getTime() - IST_OFFSET_MS);
 }
@@ -230,105 +274,160 @@ function mapPollutantMetadata(rawId: string): {
   }
 }
 
-export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== 'GET') {
-    return sendError(res, 405, 'Method not allowed. Use GET.');
-  }
+export class CpcbUpstreamError extends Error {
+  readonly statusCode: number;
+  readonly details?: unknown;
 
-  // Rate limiting (60 requests per minute per IP)
-  const rate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 });
-  if (!rate.allowed) {
-    return sendError(
-      res,
-      429,
-      'Rate limit exceeded. Please wait a moment before requesting CPCB air quality data.'
-    );
+  constructor(statusCode: number, message: string, details?: unknown) {
+    super(message);
+    this.name = 'CpcbUpstreamError';
+    this.statusCode = statusCode;
+    this.details = details;
   }
+}
 
+export interface CpcbDiscoveryParams {
+  city?: string;
+  state?: string;
+  latitude?: number;
+  longitude?: number;
+  radiusKm?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export async function fetchCpcbDiscovery(
+  params: CpcbDiscoveryParams
+): Promise<CpcbDiscoveryResult> {
   const apiKey = resolveCpcbApiKey();
   if (!apiKey) {
-    return sendError(
-      res,
+    throw new CpcbUpstreamError(
       503,
       'CPCB API key is not configured on the server. Set CPCB_API_KEY in .env.local or production environment variables.',
       { code: 'CPCB_KEY_MISSING' }
     );
   }
 
-  const queryParams = parseQueryParams(req);
-  const parsed = CpcbQuerySchema.safeParse({
-    city: queryParams.get('city') ?? undefined,
-    state: queryParams.get('state') ?? undefined,
-    latitude: queryParams.get('latitude') ?? undefined,
-    longitude: queryParams.get('longitude') ?? undefined,
-    radiusKm: queryParams.get('radiusKm') ?? undefined,
-    limit: queryParams.get('limit') ?? undefined,
-    offset: queryParams.get('offset') ?? undefined,
-  });
+  const normalizedCity = normalizeCpcbCityName(params.city);
+  const state = params.state?.trim() || undefined;
+  const latitude = params.latitude;
+  const longitude = params.longitude;
+  const radiusKm = params.radiusKm ?? 70;
+  const limit = params.limit ?? 100;
+  const startOffset = params.offset ?? 0;
 
-  if (!parsed.success) {
-    return sendError(res, 400, 'Invalid query parameters', parsed.error.format());
+  const cacheKey = [
+    normalizedCity ?? '',
+    state ?? '',
+    latitude !== undefined ? latitude.toFixed(3) : '',
+    longitude !== undefined ? longitude.toFixed(3) : '',
+    radiusKm,
+    limit,
+    startOffset,
+  ].join('|');
+
+  const cached = cpcbCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
   }
 
-  const { city, state, latitude, longitude, radiusKm, limit, offset } = parsed.data;
+  const allRecords: RawCpcbRecord[] = [];
+  let totalRecords = 0;
+  let pagesFetched = 0;
+  let currentOffset = startOffset;
+  let partialDueToError = false;
+  let truncatedByCap = false;
 
-  // Safe query construction using URLSearchParams
-  const upstreamUrl = new URL(
-    'https://api.data.gov.in/resource/3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69'
-  );
-  upstreamUrl.searchParams.set('api-key', apiKey);
-  upstreamUrl.searchParams.set('format', 'json');
-  upstreamUrl.searchParams.set('offset', String(offset));
-  upstreamUrl.searchParams.set('limit', String(limit));
+  while (pagesFetched < CPCB_MAX_PAGES) {
+    const upstreamUrl = new URL(
+      'https://api.data.gov.in/resource/3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69'
+    );
+    upstreamUrl.searchParams.set('api-key', apiKey);
+    upstreamUrl.searchParams.set('format', 'json');
+    upstreamUrl.searchParams.set('offset', String(currentOffset));
+    upstreamUrl.searchParams.set('limit', String(limit));
 
-  if (city) {
-    upstreamUrl.searchParams.set('filters[city]', city);
-  }
-  if (state) {
-    upstreamUrl.searchParams.set('filters[state]', state);
-  }
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-  try {
-    const upstreamRes = await fetch(upstreamUrl.toString(), {
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'BreatheWiseAI/1.0',
-      },
-    });
-
-    clearTimeout(timeoutId);
-
-    if (!upstreamRes.ok) {
-      if (upstreamRes.status === 429) {
-        return sendError(
-          res,
-          429,
-          'Upstream data.gov.in rate limit reached. Please retry in a few moments.'
-        );
-      }
-      if (upstreamRes.status === 401 || upstreamRes.status === 403) {
-        return sendError(
-          res,
-          502,
-          'Upstream CPCB authentication failed. Verify that CPCB_API_KEY is valid on data.gov.in.'
-        );
-      }
-      return sendError(
-        res,
-        502,
-        `Upstream CPCB air quality service returned status ${upstreamRes.status}`
-      );
+    if (normalizedCity) {
+      upstreamUrl.searchParams.set('filters[city]', normalizedCity);
+    }
+    if (state) {
+      upstreamUrl.searchParams.set('filters[state]', state);
     }
 
-    const rawData = (await upstreamRes.json()) as RawCpcbResponse;
-    const rawRecords = rawData.records || [];
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-    // Group records by station
-    const stationMap = new Map<string, {
+    try {
+      const upstreamRes = await fetch(upstreamUrl.toString(), {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'BreatheWiseAI/1.0',
+        },
+      });
+      clearTimeout(timeoutId);
+
+      if (!upstreamRes.ok) {
+        if (pagesFetched > 0) {
+          partialDueToError = true;
+          break;
+        }
+        if (upstreamRes.status === 429) {
+          throw new CpcbUpstreamError(
+            429,
+            'Upstream data.gov.in rate limit reached. Please retry in a few moments.'
+          );
+        }
+        if (upstreamRes.status === 401 || upstreamRes.status === 403) {
+          throw new CpcbUpstreamError(
+            502,
+            'Upstream CPCB authentication failed. Verify that CPCB_API_KEY is valid on data.gov.in.'
+          );
+        }
+        throw new CpcbUpstreamError(
+          502,
+          `Upstream CPCB air quality service returned status ${upstreamRes.status}`
+        );
+      }
+
+      const rawData = (await upstreamRes.json()) as RawCpcbResponse;
+      const pageRecords = rawData.records || [];
+      if (pagesFetched === 0) {
+        totalRecords = rawData.total ?? pageRecords.length;
+      }
+
+      allRecords.push(...pageRecords);
+      pagesFetched += 1;
+      currentOffset += pageRecords.length;
+
+      if (pageRecords.length < limit || currentOffset >= totalRecords) {
+        break;
+      }
+      if (pagesFetched >= CPCB_MAX_PAGES && currentOffset < totalRecords) {
+        truncatedByCap = true;
+      }
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
+      if (err instanceof CpcbUpstreamError) throw err;
+      if (pagesFetched > 0) {
+        partialDueToError = true;
+        break;
+      }
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new CpcbUpstreamError(
+          504,
+          'Upstream CPCB data.gov.in request timed out after 10 seconds'
+        );
+      }
+      throw err;
+    }
+  }
+
+  // Group and deduplicate stations by normalized stationId
+  const stationMap = new Map<
+    string,
+    {
+      stationId: string;
       stationName: string;
       city: string;
       state: string;
@@ -336,57 +435,70 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       latitude: number | null;
       longitude: number | null;
       lastUpdateStr: string;
-      pollutants: NormalizedStationPollutant[];
-    }>();
+      pollutantByKey: Map<string, NormalizedStationPollutant>;
+    }
+  >();
 
-    for (const rec of rawRecords) {
-      const stationName = rec.station?.trim() || 'Unknown Station';
-      const cityVal = rec.city?.trim() || city || 'Unknown City';
-      const stateVal = rec.state?.trim() || state || 'India';
-      const countryVal = rec.country?.trim() || 'India';
-      const lat = parseNumber(rec.latitude);
-      const lon = parseNumber(rec.longitude);
-      const lastUpdateStr = rec.last_update?.trim() || '';
+  for (const rec of allRecords) {
+    const stationName = rec.station?.trim() || 'Unknown Station';
+    const cityVal = rec.city?.trim() || normalizedCity || 'Unknown City';
+    const stateVal = rec.state?.trim() || state || 'India';
+    const countryVal = rec.country?.trim() || 'India';
+    const lat = parseNumber(rec.latitude);
+    const lon = parseNumber(rec.longitude);
+    const lastUpdateStr = rec.last_update?.trim() || '';
+    const identity = buildStationIdentity({
+      provider: 'cpcb',
+      providerStationId: rec.station_id ?? null,
+      stationName,
+      city: cityVal,
+      region: stateVal,
+      latitude: lat,
+      longitude: lon,
+    });
 
-      if (!stationMap.has(stationName)) {
-        stationMap.set(stationName, {
-          stationName,
-          city: cityVal,
-          state: stateVal,
-          country: countryVal,
-          latitude: lat,
-          longitude: lon,
-          lastUpdateStr,
-          pollutants: [],
+    if (!stationMap.has(identity.dedupKey)) {
+      stationMap.set(identity.dedupKey, {
+        stationId: identity.stationId,
+        stationName,
+        city: cityVal,
+        state: stateVal,
+        country: countryVal,
+        latitude: lat,
+        longitude: lon,
+        lastUpdateStr,
+        pollutantByKey: new Map(),
+      });
+    }
+
+    const stationEntry = stationMap.get(identity.dedupKey)!;
+    if (stationEntry.latitude === null && lat !== null) stationEntry.latitude = lat;
+    if (stationEntry.longitude === null && lon !== null) stationEntry.longitude = lon;
+
+    if (rec.pollutant_id) {
+      const meta = mapPollutantMetadata(rec.pollutant_id);
+      const min = parseNumber(rec.min_value);
+      const max = parseNumber(rec.max_value);
+      const avg = parseNumber(rec.avg_value);
+      const isAvailable = avg !== null;
+
+      let indicativeSubIndex: number | null = null;
+      let category: string | null = null;
+
+      if (isAvailable && meta.key !== 'unknown') {
+        const subRes = calculatePollutantSubIndex(meta.key, {
+          concentration: avg,
+          validHoursCount: 24,
         });
+        if (subRes.valid) {
+          indicativeSubIndex = subRes.subIndex;
+          category = subRes.category;
+        }
       }
 
-      const stationEntry = stationMap.get(stationName)!;
-
-      if (rec.pollutant_id) {
-        const meta = mapPollutantMetadata(rec.pollutant_id);
-        const min = parseNumber(rec.min_value);
-        const max = parseNumber(rec.max_value);
-        const avg = parseNumber(rec.avg_value);
-        const isAvailable = avg !== null;
-
-        // Compute 1-hour indicative sub-index (if known pollutant)
-        let indicativeSubIndex: number | null = null;
-        let category: string | null = null;
-
-        if (isAvailable && meta.key !== 'unknown') {
-          // Use our verified sub-index formula with 24 hours assumed for indicative scaling
-          const subRes = calculatePollutantSubIndex(meta.key, {
-            concentration: avg,
-            validHoursCount: 24, // Evaluates raw concentration against official CPCB breakpoints
-          });
-          if (subRes.valid) {
-            indicativeSubIndex = subRes.subIndex;
-            category = subRes.category;
-          }
-        }
-
-        stationEntry.pollutants.push({
+      const pollutantDedupKey = `${meta.key}:${rec.pollutant_id.trim().toUpperCase()}`;
+      if (!stationEntry.pollutantByKey.has(pollutantDedupKey)) {
+        stationEntry.pollutantByKey.set(pollutantDedupKey, {
           pollutantId: rec.pollutant_id,
           key: meta.key,
           label: meta.label,
@@ -400,99 +512,146 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         });
       }
     }
+  }
 
-    // Convert grouped stations to array & compute distances / freshness
-    const stations: NormalizedStation[] = [];
+  // Convert grouped stations to array & apply consistent radius filtering
+  const stations: NormalizedStation[] = [];
 
-    for (const [stationName, entry] of stationMap.entries()) {
-      let distanceKm: number | null = null;
-      if (
-        latitude !== undefined &&
-        longitude !== undefined &&
-        entry.latitude !== null &&
-        entry.longitude !== null
-      ) {
-        distanceKm = haversineDistanceKm(latitude, longitude, entry.latitude, entry.longitude);
-        // Filter out if beyond requested radius unless city matches explicitly
-        if (distanceKm > radiusKm && !city) {
-          continue;
-        }
+  for (const entry of stationMap.values()) {
+    let distanceKm: number | null = null;
+    if (
+      latitude !== undefined &&
+      longitude !== undefined &&
+      entry.latitude !== null &&
+      entry.longitude !== null
+    ) {
+      distanceKm = haversineDistanceKm(latitude, longitude, entry.latitude, entry.longitude);
+      if (distanceKm > radiusKm) {
+        continue;
       }
-
-      const updateDate = parseCpcbDate(entry.lastUpdateStr);
-      const freshness = calculateStationFreshness(updateDate);
-
-      // Determine indicative peak sub-index
-      let peakSubIndex: number | null = null;
-      let dominantPollutant: string | null = null;
-
-      for (const p of entry.pollutants) {
-        if (p.indicativeSubIndex !== null) {
-          if (peakSubIndex === null || p.indicativeSubIndex > peakSubIndex) {
-            peakSubIndex = p.indicativeSubIndex;
-            dominantPollutant = p.label;
-          }
-        }
-      }
-
-      stations.push({
-        stationId: stationName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        stationName,
-        city: entry.city,
-        state: entry.state,
-        country: entry.country,
-        latitude: entry.latitude,
-        longitude: entry.longitude,
-        distanceKm,
-        lastUpdate: entry.lastUpdateStr,
-        freshness,
-        pollutants: entry.pollutants,
-        officialAqi: null, // Strictly enforced: single-hour snapshot cannot claim 24h official AQI
-        officialAqiStatus: 'insufficient_historical_hours',
-        officialAqiNote:
-          'Official 24-hour CPCB AQI requires 16+ continuous hourly records per CPCB NAQI methodology. Individual live 1-hour sensor concentrations are displayed below.',
-        indicativeHourlyAqi: peakSubIndex,
-        dominantPollutant,
-      });
     }
 
-    // Sort stations: closest distance first (or alphabetically if no distance)
-    stations.sort((a, b) => {
-      if (a.distanceKm !== null && b.distanceKm !== null) {
-        return a.distanceKm - b.distanceKm;
-      }
-      return a.stationName.localeCompare(b.stationName);
-    });
+    const updateDate = parseCpcbDate(entry.lastUpdateStr);
+    const freshness = calculateStationFreshness(updateDate);
+    const pollutants = Array.from(entry.pollutantByKey.values());
 
-    sendJson(res, 200, {
-      ok: true,
-      totalRecords: rawData.total || rawRecords.length,
-      returnedRecords: rawRecords.length,
-      stationCount: stations.length,
-      city: city || null,
-      state: state || null,
-      matchedCoordinates:
-        latitude !== undefined && longitude !== undefined ? { latitude, longitude } : null,
-      stations,
-      provenance: {
-        source: 'Central Pollution Control Board (CPCB) / data.gov.in',
-        resourceId: '3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69',
-        kind: 'live',
-        attribution:
-          'Data published by Central Pollution Control Board and State Pollution Control Boards via Open Government Data Platform India',
-        fetchedAt: new Date().toISOString(),
-        dataTimestamp: stations.length > 0 ? stations[0].lastUpdate : null,
-        freshness: stations.length > 0 ? stations[0].freshness : 'unavailable',
-        limitations: [
-          'Station readings reflect ground-level sensor measurements at specific monitoring stations, not continuous street-level coverage.',
-          'Readings represent the latest reported hourly snapshot; official 24-hour CPCB AQI is certified only when 16+ continuous hourly samples are aggregated.',
-        ],
-      },
+    let peakSubIndex: number | null = null;
+    let dominantPollutant: string | null = null;
+
+    for (const p of pollutants) {
+      if (p.indicativeSubIndex !== null) {
+        if (peakSubIndex === null || p.indicativeSubIndex > peakSubIndex) {
+          peakSubIndex = p.indicativeSubIndex;
+          dominantPollutant = p.label;
+        }
+      }
+    }
+
+    stations.push({
+      stationId: entry.stationId,
+      stationName: entry.stationName,
+      city: entry.city,
+      state: entry.state,
+      country: entry.country,
+      latitude: entry.latitude,
+      longitude: entry.longitude,
+      distanceKm,
+      lastUpdate: entry.lastUpdateStr,
+      observedAt: updateDate ? updateDate.toISOString() : null,
+      freshness,
+      pollutants,
+      officialAqi: null,
+      officialAqiStatus: 'insufficient_historical_hours',
+      officialAqiNote:
+        'Official 24-hour CPCB AQI requires 16+ continuous hourly records per CPCB NAQI methodology. Individual live 1-hour sensor concentrations are displayed below.',
+      indicativeHourlyAqi: peakSubIndex,
+      dominantPollutant,
     });
+  }
+
+  // Sort stations: closest distance first (null distances after, then alphabetical)
+  stations.sort((a, b) => {
+    if (a.distanceKm !== null && b.distanceKm !== null) {
+      return a.distanceKm - b.distanceKm;
+    }
+    if (a.distanceKm !== null) return -1;
+    if (b.distanceKm !== null) return 1;
+    return a.stationName.localeCompare(b.stationName);
+  });
+
+  const dataCompleteness: DataCompleteness =
+    partialDueToError || truncatedByCap ? 'partial' : 'complete';
+
+  const result: CpcbDiscoveryResult = {
+    ok: true,
+    totalRecords,
+    returnedRecords: allRecords.length,
+    stationCount: stations.length,
+    city: normalizedCity || null,
+    state: state || null,
+    radiusKm,
+    dataCompleteness,
+    matchedCoordinates:
+      latitude !== undefined && longitude !== undefined ? { latitude, longitude } : null,
+    stations,
+    provenance: {
+      source: 'Central Pollution Control Board (CPCB) / data.gov.in',
+      resourceId: '3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69',
+      kind: 'live',
+      attribution:
+        'Data published by Central Pollution Control Board and State Pollution Control Boards via Open Government Data Platform India',
+      fetchedAt: new Date().toISOString(),
+      dataTimestamp: stations.length > 0 ? stations[0].lastUpdate : null,
+      freshness: stations.length > 0 ? stations[0].freshness : 'unavailable',
+      limitations: [
+        'Station readings reflect ground-level sensor measurements at specific monitoring stations, not continuous street-level coverage.',
+        'Readings represent the latest reported hourly snapshot; official 24-hour CPCB AQI is certified only when 16+ continuous hourly samples are aggregated.',
+      ],
+    },
+  };
+
+  if (dataCompleteness === 'complete') {
+    cpcbCache.set(cacheKey, { expiresAt: Date.now() + CPCB_CACHE_TTL_MS, payload: result });
+  }
+
+  return result;
+}
+
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'GET') {
+    return sendError(res, 405, 'Method not allowed. Use GET.');
+  }
+
+  const rate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 });
+  if (!rate.allowed) {
+    return sendError(
+      res,
+      429,
+      'Rate limit exceeded. Please wait a moment before requesting CPCB air quality data.'
+    );
+  }
+
+  const queryParams = parseQueryParams(req);
+  const parsed = CpcbQuerySchema.safeParse({
+    city: queryParams.get('city') ?? undefined,
+    state: queryParams.get('state') ?? undefined,
+    latitude: queryParams.get('latitude'),
+    longitude: queryParams.get('longitude'),
+    radiusKm: queryParams.get('radiusKm') ?? undefined,
+    limit: queryParams.get('limit') ?? undefined,
+    offset: queryParams.get('offset') ?? undefined,
+  });
+
+  if (!parsed.success) {
+    return sendError(res, 400, 'Invalid query parameters', parsed.error.format());
+  }
+
+  try {
+    const payload = await fetchCpcbDiscovery(parsed.data);
+    sendJson(res, 200, payload);
   } catch (err: unknown) {
-    clearTimeout(timeoutId);
-    if (err instanceof Error && err.name === 'AbortError') {
-      return sendError(res, 504, 'Upstream CPCB data.gov.in request timed out after 10 seconds');
+    if (err instanceof CpcbUpstreamError) {
+      return sendError(res, err.statusCode, err.message, err.details);
     }
     const rawMsg = err instanceof Error ? err.message : 'Unknown error';
     const sanitizedMsg = rawMsg

@@ -18,9 +18,9 @@ import { classifyAqi, getAqiScaleShortLabel } from '@/calculations/aqi-scales';
 import { DATA_ATTRIBUTION } from '@/lib/constants';
 import { fetchAirQuality } from '@/services/air-quality/air-quality.service';
 import { fetchWeather } from '@/services/weather/weather.service';
-import { fetchCpcbStations } from '@/services/cpcb/cpcb.service';
+import { fetchStations } from '@/services/stations/stations.service';
 import { queryKeys } from '@/services/queryKeys';
-import type { AqiScale, AirQualitySnapshot, SelectedLocation } from '@/types';
+import type { AqiScale, AirQualitySnapshot, GroundStationReading, SelectedLocation } from '@/types';
 import type { CpcbStationDetail } from '@/services/cpcb/cpcb.service';
 import {
   AqiBadge,
@@ -63,7 +63,7 @@ export interface OverviewAqiDisplay {
 export function resolveOverviewAqiDisplay(
   scale: AqiScale,
   aqiData: AirQualitySnapshot | undefined,
-  nearestStation: CpcbStationDetail | null,
+  nearestStation: (CpcbStationDetail & { provider?: string }) | GroundStationReading | null,
   isIndia: boolean
 ): OverviewAqiDisplay {
   if (scale === 'us_aqi') {
@@ -84,25 +84,30 @@ export function resolveOverviewAqiDisplay(
     };
   }
 
-  // Indian CPCB NAQI scale: strictly use CPCB ground-station data, never CAMS US/EU AQI
-  if (nearestStation?.officialAqi !== null && nearestStation?.officialAqi !== undefined) {
+  // Indian CPCB NAQI scale: strictly use CPCB ground-station data, never UK-AIR or CAMS US/EU AQI
+  const cpcbStation =
+    nearestStation && (nearestStation.provider === undefined || nearestStation.provider === 'cpcb')
+      ? nearestStation
+      : null;
+
+  if (cpcbStation?.officialAqi !== null && cpcbStation?.officialAqi !== undefined) {
     return {
-      value: nearestStation.officialAqi,
-      sourceLabel: `CPCB Ground Station — ${nearestStation.stationName} (Official 24h AQI)`,
+      value: cpcbStation.officialAqi,
+      sourceLabel: `CPCB Ground Station — ${cpcbStation.stationName} (Official 24h AQI)`,
       isIndicativeHourly: false,
       officialAqiNote: null,
     };
   }
 
   if (
-    nearestStation?.indicativeHourlyAqi !== null &&
-    nearestStation?.indicativeHourlyAqi !== undefined
+    cpcbStation?.indicativeHourlyAqi !== null &&
+    cpcbStation?.indicativeHourlyAqi !== undefined
   ) {
     return {
-      value: nearestStation.indicativeHourlyAqi,
-      sourceLabel: `Indicative 1-Hour Snapshot — ${nearestStation.stationName} (Not Official 24h AQI)`,
+      value: cpcbStation.indicativeHourlyAqi,
+      sourceLabel: `Indicative 1-Hour Snapshot — ${cpcbStation.stationName} (Not Official 24h AQI)`,
       isIndicativeHourly: true,
-      officialAqiNote: nearestStation.officialAqiNote,
+      officialAqiNote: cpcbStation.officialAqiNote,
     };
   }
 
@@ -112,7 +117,7 @@ export function resolveOverviewAqiDisplay(
       ? 'CPCB Ground Station Unavailable'
       : 'CPCB Ground Stations (India Only)',
     isIndicativeHourly: false,
-    officialAqiNote: nearestStation?.officialAqiNote ?? null,
+    officialAqiNote: cpcbStation?.officialAqiNote ?? null,
   };
 }
 
@@ -165,13 +170,13 @@ export function OverviewPage() {
 
   const isIndia = location ? isIndianCoordinates(location.latitude, location.longitude) : false;
 
-  const { data: cpcbData } = useQuery({
+  const { data: stationData } = useQuery({
     queryKey: location
-      ? queryKeys.cpcbStations(location.name, location.latitude, location.longitude)
-      : ['cpcb-stations', 'none'],
+      ? queryKeys.stations(location.latitude, location.longitude, location.name, 70)
+      : ['stations', 'none'],
     queryFn: ({ signal }) =>
       location
-        ? fetchCpcbStations(
+        ? fetchStations(
             {
               city: location.name,
               latitude: location.latitude,
@@ -181,8 +186,9 @@ export function OverviewPage() {
             signal
           )
         : Promise.reject(new Error('No location')),
-    enabled: Boolean(location && isIndia),
+    enabled: Boolean(location),
     staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 
   const handleSelectPreset = (preset: typeof PRESET_CITIES[number]) => {
@@ -198,7 +204,7 @@ export function OverviewPage() {
     setLocation(loc);
   };
 
-  const stations = cpcbData?.stations || [];
+  const stations = stationData?.stations || [];
   const nearestStation = stations.length > 0 ? stations[0] : null;
   const aqiDisplay = resolveOverviewAqiDisplay(
     household.preferredAqiScale,
@@ -247,7 +253,10 @@ export function OverviewPage() {
                   </AqiBadge>
                   {nearestStation && (
                     <Badge tone="emerald" className="text-[11px]">
-                      {stations.length} CPCB Ground Stations
+                      {stations.length}{' '}
+                      {nearestStation.provider === 'uk_air_defra'
+                        ? 'UK-AIR Ground Stations'
+                        : 'CPCB Ground Stations'}
                     </Badge>
                   )}
                 </div>
@@ -307,14 +316,17 @@ export function OverviewPage() {
                   </Link>
                 </div>
 
-                {/* Ground Station Telemetry Callout (if active Indian city) */}
+                {/* Ground Station Telemetry Callout (India CPCB or UK-AIR) */}
                 {nearestStation && (
                   <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Building2 className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
                       <div>
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          Nearest CPCB Ground Station: {nearestStation.stationName}
+                          {nearestStation.provider === 'uk_air_defra'
+                            ? 'Nearest UK-AIR Ground Station: '
+                            : 'Nearest CPCB Ground Station: '}
+                          {nearestStation.stationName}
                         </span>
                         {nearestStation.distanceKm !== null && (
                           <span className="text-slate-500 ml-1">({nearestStation.distanceKm} km away)</span>

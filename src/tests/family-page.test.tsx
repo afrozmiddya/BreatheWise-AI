@@ -7,9 +7,8 @@ import { AppStateProvider, useAppState } from '@/app/providers/AppContext';
 import { FamilyPage } from '@/features/family/FamilyPage';
 import * as airQualityService from '@/services/air-quality/air-quality.service';
 import * as weatherService from '@/services/weather/weather.service';
-import * as cpcbService from '@/services/cpcb/cpcb.service';
-import type { AirQualitySnapshot } from '@/types';
-import type { CpcbResponse } from '@/services/cpcb/cpcb.service';
+import * as stationsService from '@/services/stations/stations.service';
+import type { AirQualitySnapshot, StationDiscoveryResponse } from '@/types';
 
 const MOCK_AQ: AirQualitySnapshot = {
   latitude: 22.5726,
@@ -51,24 +50,33 @@ const MOCK_AQ: AirQualitySnapshot = {
   },
 };
 
-const MOCK_CPCB: CpcbResponse = {
+const MOCK_STATIONS: StationDiscoveryResponse = {
   ok: true,
-  totalRecords: 1,
-  returnedRecords: 1,
+  provider: 'cpcb',
+  providerLabel: 'CPCB India',
+  providerStatus: 'ok',
+  dataCompleteness: 'complete',
+  searchRadiusKm: 70,
+  expandedRadiusKm: null,
   stationCount: 1,
-  city: 'Kolkata',
-  state: 'West Bengal',
   matchedCoordinates: { latitude: 22.5726, longitude: 88.3639 },
+  message: null,
+  attribution: 'Central Pollution Control Board (CPCB) / data.gov.in',
+  license: 'Government Open Data License - India',
   stations: [
     {
+      provider: 'cpcb',
+      providerLabel: 'CPCB India',
+      sourceType: 'ground_station',
       stationId: 'fort-william',
       stationName: 'Fort William, Kolkata - WBPCB',
       city: 'Kolkata',
-      state: 'West Bengal',
+      region: 'West Bengal',
       country: 'India',
       latitude: 22.55,
       longitude: 88.34,
       distanceKm: 2.2,
+      observedAt: '2026-11-26T04:30:00.000Z',
       lastUpdate: '26-11-2026 10:00:00',
       freshness: 'fresh',
       pollutants: [
@@ -90,6 +98,9 @@ const MOCK_CPCB: CpcbResponse = {
       officialAqiNote: 'Official 24-hour CPCB AQI requires 16+ continuous hourly records.',
       indicativeHourlyAqi: 97,
       dominantPollutant: 'PM2.5',
+      dataCompleteness: 'complete',
+      attribution: 'Central Pollution Control Board (CPCB) / data.gov.in',
+      license: 'Government Open Data License - India',
     },
   ],
   provenance: {
@@ -244,7 +255,7 @@ describe('FamilyPage UI & Consent-Gated Persistence', () => {
     );
 
     vi.spyOn(airQualityService, 'fetchAirQuality').mockResolvedValue(MOCK_AQ);
-    vi.spyOn(cpcbService, 'fetchCpcbStations').mockResolvedValue(MOCK_CPCB);
+    vi.spyOn(stationsService, 'fetchStations').mockResolvedValue(MOCK_STATIONS);
     vi.spyOn(weatherService, 'fetchWeather').mockRejectedValue(new Error('Weather timeout'));
 
     renderFamilyPage();
