@@ -1,0 +1,9 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "breathewise-cpcb-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "placement": {
+    "mode": "smart"
+  }
+}

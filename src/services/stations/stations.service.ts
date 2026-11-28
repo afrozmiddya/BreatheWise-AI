@@ -8,6 +8,19 @@ export interface StationDiscoveryQueryParams {
   radiusKm?: number;
 }
 
+function isIndianBoundingBox(latitude: number, longitude: number): boolean {
+  return latitude >= 6.5 && latitude <= 37.5 && longitude >= 68.0 && longitude <= 97.5;
+}
+
+export function resolveCpcbRelayBaseUrl(): string | null {
+  const raw = import.meta.env?.VITE_CPCB_RELAY_URL;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  return trimmed;
+}
+
 export async function fetchStations(
   params: StationDiscoveryQueryParams,
   signal?: AbortSignal
@@ -21,8 +34,24 @@ export async function fetchStations(
     searchParams.set('city', params.city);
   }
 
+  const relativeUrl = `/api/stations?${searchParams.toString()}`;
+  const relayBase = resolveCpcbRelayBaseUrl();
+
+  if (relayBase && isIndianBoundingBox(params.latitude, params.longitude)) {
+    try {
+      return await apiFetch({
+        url: `${relayBase}${relativeUrl}`,
+        schema: StationDiscoveryResponseSchema,
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Graceful fallback to primary origin endpoint if relay is unreachable
+    }
+  }
+
   return apiFetch({
-    url: `/api/stations?${searchParams.toString()}`,
+    url: relativeUrl,
     schema: StationDiscoveryResponseSchema,
     signal,
   });

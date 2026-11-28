@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiFetch } from '../http';
+import { resolveCpcbRelayBaseUrl } from '../stations/stations.service';
 import { DataProvenanceSchema } from '@/types/provenance';
 
 export const CpcbPollutantReadingSchema = z.object({
@@ -81,8 +82,24 @@ export async function fetchCpcbStations(
   if (params.limit !== undefined) searchParams.set('limit', String(params.limit));
   if (params.offset !== undefined) searchParams.set('offset', String(params.offset));
 
+  const relativeUrl = `/api/cpcb-air-quality?${searchParams.toString()}`;
+  const relayBase = resolveCpcbRelayBaseUrl();
+
+  if (relayBase) {
+    try {
+      return await apiFetch({
+        url: `${relayBase}${relativeUrl}`,
+        schema: CpcbResponseSchema,
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Graceful fallback to primary origin endpoint if relay is unreachable
+    }
+  }
+
   return apiFetch({
-    url: `/api/cpcb-air-quality?${searchParams.toString()}`,
+    url: relativeUrl,
     schema: CpcbResponseSchema,
     signal,
   });

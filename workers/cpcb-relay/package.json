@@ -1,0 +1,11 @@
+{
+  "name": "breathewise-cpcb-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "dev:remote": "wrangler dev --remote --port 8787",
+    "typecheck": "tsc --noEmit"
+  }
+}
