@@ -12,8 +12,10 @@ function isIndianBoundingBox(latitude: number, longitude: number): boolean {
   return latitude >= 6.5 && latitude <= 37.5 && longitude >= 68.0 && longitude <= 97.5;
 }
 
+const DEFAULT_CPCB_RELAY_URL = 'https://breathewise-cpcb-relay.afrozmiddya573.workers.dev';
+
 export function resolveCpcbRelayBaseUrl(): string | null {
-  const raw = import.meta.env?.VITE_CPCB_RELAY_URL;
+  const raw = import.meta.env?.VITE_CPCB_RELAY_URL ?? DEFAULT_CPCB_RELAY_URL;
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return null;

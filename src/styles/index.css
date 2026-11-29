@@ -75,3 +75,10 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Prevent Netlify free-tier badge from obstructing fixed mobile bottom navigation */
+@media (max-width: 1023px) {
+  #nl-badge-frame {
+    bottom: 58px !important;
+  }
+}

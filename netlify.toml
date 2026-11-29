@@ -3,6 +3,8 @@
 
 [build.environment]
   SECRETS_SCAN_OMIT_KEYS = "RATE_LIMIT_WINDOW_MS"
+  VITE_CPCB_RELAY_URL = "https://breathewise-cpcb-relay.afrozmiddya573.workers.dev"
+  GEMINI_MODEL = "gemini-1.5-flash"
 
 [[redirects]]
   from = "/:page"

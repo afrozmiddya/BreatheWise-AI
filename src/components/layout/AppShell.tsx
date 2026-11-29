@@ -256,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile Bottom Quick Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed bottom-0 inset-x-0 z-50 flex lg:hidden items-center justify-around border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pl-2 pr-14 py-1.5"
+        className="fixed bottom-0 inset-x-0 z-50 flex lg:hidden items-center justify-around border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 py-1.5"
       >
         {mobilePrimaryItems.map((item) => {
           const Icon = NAV_ICONS[item.id] ?? LayoutDashboard;

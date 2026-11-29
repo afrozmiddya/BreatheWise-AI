@@ -142,8 +142,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const payload = await fetchCpcbDiscovery(parsed.data);
     sendJson(res, 200, payload);
   } catch (err: unknown) {
-    if (err instanceof CpcbUpstreamError) {
-      return sendError(res, err.statusCode, err.message, err.details);
+    const isCpcbError =
+      err instanceof CpcbUpstreamError ||
+      (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'CpcbUpstreamError');
+    if (isCpcbError) {
+      const cpcbErr = err as CpcbUpstreamError;
+      return sendError(res, cpcbErr.statusCode, cpcbErr.message, cpcbErr.details);
     }
     const rawMsg = err instanceof Error ? err.message : 'Unknown error';
     const sanitizedMsg = rawMsg

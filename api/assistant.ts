@@ -17,6 +17,14 @@ function resolveGeminiApiKey(): string | null {
   return key;
 }
 
+export function resolveGeminiModel(): string {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  if (configured && configured !== 'gemini-2.5-flash' && configured !== 'your_gemini_model_here') {
+    return configured;
+  }
+  return 'gemini-1.5-flash';
+}
+
 /**
  * Builds a deterministic grounded response when Gemini is unavailable or unconfigured,
  * strictly citing only the provided environmental readings without fabricating numbers.
@@ -138,8 +146,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   try {
-    const endpoint =
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+    const model = resolveGeminiModel();
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -184,7 +192,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       ...candidateJson,
       disclaimer: MEDICAL_DISCLAIMER,
       generatedAt: new Date().toISOString(),
-      model: 'gemini-2.5-flash',
+      model,
     });
 
     if (!validated.success) {
