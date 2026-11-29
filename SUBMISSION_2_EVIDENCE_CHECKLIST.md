@@ -5,9 +5,9 @@ Use this checklist before finalizing and submitting Hack2Skill Submission 2.
 ---
 
 ## 1. Automated Verification Evidence (Completed)
-- [x] `npm run typecheck` (`0` errors)
-- [x] `npm run build` (`1870` modules, built cleanly)
-- [x] `npm test -- --run --testTimeout=15000` (`19` test files, `115/115` tests passed)
+- [x] `npm run typecheck` (`0` errors across `tsconfig.app.json` and `tsconfig.node.json`)
+- [x] `npm run build` (`1878` modules, built cleanly)
+- [x] `npm test -- --run` (`22` test files, `131/131` tests passed)
 - [x] Cloudflare CPCB Relay deployed at `https://breathewise-cpcb-relay.afrozmiddya573.workers.dev` (`Version ID: 142e868e-bfde-4fd3-b76a-a40619ba2337`)
 - [x] Netlify Production deployed at `https://breathewiseaii.netlify.app` (`Deploy ID: 6b0add0bf2921648f821fc0d`, `VITE_CPCB_RELAY_URL` configured)
 - [x] Live 7-city production verification completed (`Kolkata`, `Delhi`, `Mumbai`, `Bengaluru`, `Chennai`, `Hyderabad`, `London`)

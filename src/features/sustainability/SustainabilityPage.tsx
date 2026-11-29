@@ -68,9 +68,9 @@ export function SustainabilityPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Sustainable Choices
-          </h1>
+          </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Transparent per-kilometer transport emissions comparison factored against live outdoor
             particulate levels.

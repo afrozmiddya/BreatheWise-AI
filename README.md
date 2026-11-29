@@ -29,16 +29,11 @@ BreatheWise AI is a web-based environmental decision-support application built f
 | `/air-quality` | **Air Quality Intelligence** — station discovery, station selection, pollutant observations, CAMS forecasts, and weather context. |
 | `/smartday` | **SmartDay Planner** — deterministic ranking of relatively more favourable outdoor activity windows while preserving fixed commitments. |
 | `/family` | **Family Protection** — household roles, role-oriented precautions, exposure guidance, CPCB/CAMS divergence alerts, alert history, and consent-gated persistence. |
+| `/indoor-air` | **Indoor Air Lab** — room-volume & target-ACH CADR sizing (`m³/h` & `CFM`), single/dual-purifier achieved-ACH calculator, and live PM2.5 window-ventilation guidance. |
+| `/sustainability` | **Sustainable Choices** — DEFRA/EPA per-km CO₂e transport mode comparator with active-travel PM2.5 caution and city-wide AQI disclaimer. |
+| `/community` | **Community Action Hub** — neighborhood smog-reduction playbooks and Zod-validated local unverified observation schema preview (local draft only; no crowd persistence backend). |
+| `/assistant` | **Grounded AI Assistant** — server-side Gemini 2.5 Flash structured reasoning (`/api/assistant`) with deterministic grounded fallback when `GEMINI_API_KEY` is unconfigured. |
 | `/settings` | **Settings & Trust Controls** — city search, geolocation, AQI standard preference, theme, and privacy/persistence controls. |
-
-### Foundation / roadmap modules
-
-The following routes currently show foundation-ready or roadmap UI; they should **not** be treated as completed operational features:
-
-- `/indoor-air` — Indoor Air Lab (future CADR/ACH calculator).
-- `/sustainability` — Sustainable Choices (future transport emissions comparison).
-- `/community` — Community Action Hub (future moderated community reporting and action tools).
-- `/assistant` — Gemini AI Assistant (Phase 5 placeholder; no active in-app Gemini endpoint in the audited deployment).
 
 ## Data sources and provenance
 
@@ -105,6 +100,7 @@ The Cloudflare Worker is the CPCB relay; it is **not** a proxy for UK-AIR or eve
 | `/api/air-quality` | Open-Meteo / CAMS air-quality model data. |
 | `/api/weather` | Open-Meteo weather data. |
 | `/api/geocode` | Open-Meteo location search. |
+| `/api/assistant` | Server-side Gemini 2.5 Flash grounded environmental reasoning (`POST`) with Zod validation, rate limiting, and deterministic fallback when `GEMINI_API_KEY` is absent. |
 | Cloudflare `/health` | CPCB relay liveness endpoint. |
 
 ## Technology stack
@@ -149,13 +145,13 @@ The Cloudflare Worker source and its deployment configuration are under `workers
 
 ## Quality checks
 
-The Submission 2 audit dated **28 November 2026** recorded the following results for the audited repository revision:
+The final verification dated **29 November 2026** recorded the following results:
 
 | Check | Command | Recorded result |
 |---|---|---|
-| TypeScript | `npm run typecheck` | Passed — 0 reported errors |
-| Automated tests | `npm test -- --run --testTimeout=15000` | Passed — 19 test files, 115/115 tests |
-| Production build | `npm run build` | Passed |
+| TypeScript (app + node) | `npm run typecheck` | Passed — 0 errors (`tsconfig.app.json` + `tsconfig.node.json`) |
+| Automated tests | `npm test -- --run` | Passed — 22 test files, 131/131 tests |
+| Production build | `npm run build` | Passed (`tsc -b && vite build`) |
 
 Run the checks locally before making changes or preparing a deployment:
 
@@ -176,13 +172,13 @@ These are dated audit results, not a guarantee that every future change or provi
 
 For deployment-specific settings, inspect `netlify.toml`, `netlify/server/`, `workers/cpcb-relay/`, and `.env.example` in this repository.
 
-## Known limitations from the 28 November 2026 audit
+## Known limitations
 
 - Ground-station provider coverage is currently implemented for India (CPCB) and the United Kingdom (UK-AIR). Other regions can return `no_provider`; CAMS model estimates may still be available separately.
 - A cold or uncached CPCB upstream request can occasionally encounter a transient `521`/timeout condition. The relay retries once and the application can fall back to the Netlify server route; a retry may still be necessary.
 - The `workers.dev` deployment has best-effort per-isolate rate limiting; it is not equivalent to a global Cloudflare WAF rate-limiting rule on a custom-domain Zone.
-- The audit observed a Netlify-injected badge overlapping the bottom-right mobile navigation control at a narrow viewport around 444 px.
-- Indoor Air Lab, Sustainable Choices, Community, and the in-app Gemini Assistant remain foundation/roadmap modules as described above.
+- `/community` validates local draft payloads via Zod without backend persistence or moderation infrastructure.
+- `/api/assistant` uses `deterministic-fallback` unless `GEMINI_API_KEY` is configured in server environment variables.
 
 ## Responsible use
 
@@ -204,6 +200,8 @@ The repository includes the detailed Hack2Skill Submission 2 materials:
 - [`SUBMISSION_2_DEMO_VIDEO_STORYBOARD.md`](SUBMISSION_2_DEMO_VIDEO_STORYBOARD.md) — demo storyboard and recording plan.
 - [`SUBMISSION_2_VIDEO_NARRATION.md`](SUBMISSION_2_VIDEO_NARRATION.md) — narration script.
 - [`SUBMISSION_2_EVIDENCE_CHECKLIST.md`](SUBMISSION_2_EVIDENCE_CHECKLIST.md) — evidence and verification checklist.
+- [`docs/FINAL_CODE_QUALITY_AUDIT.md`](docs/FINAL_CODE_QUALITY_AUDIT.md) — final code quality audit and refactoring summary.
+- [`docs/FINAL_PRODUCTION_READINESS_REPORT.md`](docs/FINAL_PRODUCTION_READINESS_REPORT.md) — final production readiness report.
 
 ## License
 

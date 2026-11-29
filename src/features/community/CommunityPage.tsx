@@ -90,9 +90,9 @@ export function CommunityPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Community Action Hub
-          </h1>
+          </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Practical neighborhood smog-reduction playbooks and a transparent local schema preview
             for moderated community observations.

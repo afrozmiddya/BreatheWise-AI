@@ -95,9 +95,9 @@ export function AssistantPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Grounded AI Assistant
-          </h1>
+          </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Structured environmental reasoning grounded strictly in retrieved air quality readings
             and explicit assumptions.

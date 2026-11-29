@@ -108,9 +108,9 @@ export function IndoorAirPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Indoor Air Lab
-          </h1>
+          </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Deterministic room-volume CADR purifier sizing, outdoor-vs-indoor ventilation timing,
             and practical filtration tradeoffs.

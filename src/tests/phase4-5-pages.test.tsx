@@ -25,14 +25,16 @@ function renderWithProviders(ui: React.ReactElement) {
 describe('Phase 4 & 5 Pages', () => {
   it('renders IndoorAirPage and calculates CADR deterministically', () => {
     renderWithProviders(<IndoorAirPage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Indoor Air Lab');
+    expect(screen.getByRole('heading', { level: 2, name: 'Indoor Air Lab' })).toBeInTheDocument();
     expect(screen.getAllByText(/Required CADR/i)).toHaveLength(2);
   });
 
   it('renders SustainabilityPage and shows unavailable state when distance is cleared', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SustainabilityPage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sustainable Choices');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Sustainable Choices' })
+    ).toBeInTheDocument();
 
     const input = screen.getByLabelText(/One-Way Trip Distance/i);
     await user.clear(input);
@@ -44,7 +46,9 @@ describe('Phase 4 & 5 Pages', () => {
   it('renders CommunityPage and validates local observation schema preview', async () => {
     const user = userEvent.setup();
     renderWithProviders(<CommunityPage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Community Action Hub');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Community Action Hub' })
+    ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/Neighborhood \/ Landmark/i), 'Salt Lake, Kolkata');
     await user.type(
@@ -60,7 +64,9 @@ describe('Phase 4 & 5 Pages', () => {
 
   it('renders AssistantPage with quick prompts and question input', () => {
     renderWithProviders(<AssistantPage />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Grounded AI Assistant');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Grounded AI Assistant' })
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Environmental planning question')).toBeInTheDocument();
   });
 });
