@@ -1,0 +1,212 @@
+{
+  "timestamp": "2026-11-29T03:39:40.725Z",
+  "environment": {
+    "url": "https://breathewiseaii.netlify.app",
+    "browser": "Google Chrome (Playwright)"
+  },
+  "consoleLogs": [],
+  "failedRequests": [],
+  "routeAudits": [
+    {
+      "route": "/",
+      "name": "01-dashboard",
+      "loadTimeMs": 2892,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Overview",
+      "elementsCount": 32,
+      "screenshot": "01-dashboard.png",
+      "status": "pass"
+    },
+    {
+      "route": "/air-quality",
+      "name": "02-air-quality",
+      "loadTimeMs": 1661,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Air Quality",
+      "elementsCount": 30,
+      "screenshot": "02-air-quality.png",
+      "status": "pass"
+    },
+    {
+      "route": "/smartday",
+      "name": "03-smartday",
+      "loadTimeMs": 1824,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "SmartDay Planner",
+      "elementsCount": 30,
+      "screenshot": "03-smartday.png",
+      "status": "pass"
+    },
+    {
+      "route": "/family",
+      "name": "04-family-exposure",
+      "loadTimeMs": 1699,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Family Protection",
+      "elementsCount": 30,
+      "screenshot": "04-family-exposure.png",
+      "status": "pass"
+    },
+    {
+      "route": "/indoor-air",
+      "name": "05-indoor-air",
+      "loadTimeMs": 1997,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Indoor Air Lab",
+      "elementsCount": 26,
+      "screenshot": "05-indoor-air.png",
+      "status": "pass"
+    },
+    {
+      "route": "/sustainability",
+      "name": "06-sustainability",
+      "loadTimeMs": 1762,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Sustainable Choices",
+      "elementsCount": 24,
+      "screenshot": "06-sustainability.png",
+      "status": "pass"
+    },
+    {
+      "route": "/community",
+      "name": "07-community",
+      "loadTimeMs": 1501,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Community",
+      "elementsCount": 25,
+      "screenshot": "07-community.png",
+      "status": "pass"
+    },
+    {
+      "route": "/assistant",
+      "name": "08-assistant",
+      "loadTimeMs": 1757,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "AI Assistant",
+      "elementsCount": 28,
+      "screenshot": "08-assistant.png",
+      "status": "pass"
+    },
+    {
+      "route": "/settings",
+      "name": "09-settings",
+      "loadTimeMs": 1623,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Settings",
+      "elementsCount": 33,
+      "screenshot": "09-settings.png",
+      "status": "pass"
+    },
+    {
+      "route": "/non-existent-route-qa-test",
+      "name": "10-not-found",
+      "loadTimeMs": 1342,
+      "httpStatus": 200,
+      "pageTitle": "BreatheWise AI — Urban Air Quality Assistant",
+      "hasH1": true,
+      "h1Text": "Overview",
+      "elementsCount": 32,
+      "screenshot": "10-not-found.png",
+      "status": "pass"
+    }
+  ],
+  "viewportAudits": [
+    {
+      "name": "mobile-small-360x640",
+      "width": 360,
+      "height": 640,
+      "hasHorizontalOverflow": false,
+      "status": "pass",
+      "screenshot": "viewport-mobile-small-360x640.png"
+    },
+    {
+      "name": "mobile-medium-390x844",
+      "width": 390,
+      "height": 844,
+      "hasHorizontalOverflow": false,
+      "status": "pass",
+      "screenshot": "viewport-mobile-medium-390x844.png"
+    },
+    {
+      "name": "tablet-768x1024",
+      "width": 768,
+      "height": 1024,
+      "hasHorizontalOverflow": false,
+      "status": "pass",
+      "screenshot": "viewport-tablet-768x1024.png"
+    },
+    {
+      "name": "desktop-1280x800",
+      "width": 1280,
+      "height": 800,
+      "hasHorizontalOverflow": false,
+      "status": "pass",
+      "screenshot": "viewport-desktop-1280x800.png"
+    },
+    {
+      "name": "desktop-wide-1920x1080",
+      "width": 1920,
+      "height": 1080,
+      "hasHorizontalOverflow": false,
+      "status": "pass",
+      "screenshot": "viewport-desktop-wide-1920x1080.png"
+    }
+  ],
+  "userJourneys": [
+    {
+      "journey": "Journey 1: Asthma Parent & AI Assistant",
+      "status": "pass",
+      "evidence": "journey-1-assistant-response.png"
+    },
+    {
+      "journey": "Journey 2: Runner Outdoor Activity Exposure",
+      "status": "pass",
+      "evidence": "journey-2-smartday-runner.png"
+    },
+    {
+      "journey": "Journey 3: Indoor Air Lab Ventilation Simulation",
+      "status": "pass",
+      "evidence": "journey-3-indoor-air-simulation.png"
+    },
+    {
+      "journey": "Journey 4: Community Action Hub",
+      "status": "pass",
+      "evidence": "journey-4-community-pledges.png"
+    }
+  ],
+  "accessibilityChecks": {
+    "tabFocusSample": [
+      "a",
+      "a",
+      "button[aria-label=\"Collapse navigation sidebar\"]",
+      "a",
+      "a",
+      "a",
+      "a",
+      "a",
+      "a",
+      "a"
+    ],
+    "buttonsWithoutLabels": [],
+    "imagesWithoutAltCount": 0,
+    "skipLinkPresent": true
+  }
+}

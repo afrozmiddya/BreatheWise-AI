@@ -1,0 +1,207 @@
+{
+  "timestamp": "2026-11-29T04:19:42.061Z",
+  "commitSha": "563441c76948ad676b6f889740fa82dfa6284264",
+  "deployId": "6b0ba7762b14e995c6ed73d2",
+  "tasks": {
+    "cpcb": {
+      "Delhi": {
+        "relayRes": {
+          "status": 200,
+          "ok": true,
+          "count": 58,
+          "firstStation": "Talkatora Garden, Delhi - DPCC"
+        },
+        "netlifyRes": {
+          "status": 500,
+          "error": "Failed to fetch CPCB air quality data",
+          "details": null
+        }
+      },
+      "Kolkata": {
+        "relayRes": {
+          "status": 200,
+          "ok": true,
+          "count": 6,
+          "firstStation": "Victoria, Kolkata - WBPCB"
+        },
+        "netlifyRes": {
+          "status": 500,
+          "error": "Failed to fetch CPCB air quality data",
+          "details": null
+        }
+      },
+      "Mumbai": {
+        "relayRes": {
+          "status": 200,
+          "ok": true,
+          "count": 24,
+          "firstStation": "Kurla, Mumbai - MPCB"
+        },
+        "netlifyRes": {
+          "status": 500,
+          "error": "Failed to fetch CPCB air quality data",
+          "details": null
+        }
+      }
+    },
+    "assistant": {
+      "status": 200,
+      "model": "deterministic-fallback",
+      "limitations": [
+        "Upstream Gemini service returned HTTP 403; showing deterministic grounded guidance instead.",
+        "Regional CAMS grid estimates represent ~45 km averages and may differ from street-level conditions."
+      ],
+      "disclaimerPresent": true,
+      "recommendationsCount": 1
+    },
+    "mobileBadge": {
+      "360x640": {
+        "frameBox": {
+          "x": 163,
+          "y": 518,
+          "width": 197,
+          "height": 64,
+          "top": 518,
+          "right": 360,
+          "bottom": 582,
+          "left": 163
+        },
+        "navBox": {
+          "x": 0,
+          "y": 584.5,
+          "width": 360,
+          "height": 55.5,
+          "top": 584.5,
+          "right": 360,
+          "bottom": 640,
+          "left": 0
+        },
+        "overlap": false,
+        "hasOverflow": false,
+        "buttons": [
+          {
+            "text": "Overview",
+            "visible": true
+          },
+          {
+            "text": "AQI",
+            "visible": true
+          },
+          {
+            "text": "SmartDay",
+            "visible": true
+          },
+          {
+            "text": "Assistant",
+            "visible": true
+          },
+          {
+            "text": "More",
+            "visible": true
+          }
+        ],
+        "assistantClicked": true,
+        "moreClicked": true,
+        "screenshot": "post-fix-mobile-360x640.png"
+      },
+      "390x844": {
+        "frameBox": {
+          "x": 193,
+          "y": 722,
+          "width": 197,
+          "height": 64,
+          "top": 722,
+          "right": 390,
+          "bottom": 786,
+          "left": 193
+        },
+        "navBox": {
+          "x": 0,
+          "y": 788.5,
+          "width": 390,
+          "height": 55.5,
+          "top": 788.5,
+          "right": 390,
+          "bottom": 844,
+          "left": 0
+        },
+        "overlap": false,
+        "hasOverflow": false,
+        "buttons": [
+          {
+            "text": "Overview",
+            "visible": true
+          },
+          {
+            "text": "AQI",
+            "visible": true
+          },
+          {
+            "text": "SmartDay",
+            "visible": true
+          },
+          {
+            "text": "Assistant",
+            "visible": true
+          },
+          {
+            "text": "More",
+            "visible": true
+          }
+        ],
+        "assistantClicked": true,
+        "moreClicked": true,
+        "screenshot": "post-fix-mobile-390x844.png"
+      },
+      "768x1024": {
+        "frameBox": {
+          "x": 571,
+          "y": 902,
+          "width": 197,
+          "height": 64,
+          "top": 902,
+          "right": 768,
+          "bottom": 966,
+          "left": 571
+        },
+        "navBox": {
+          "x": 0,
+          "y": 968.5,
+          "width": 768,
+          "height": 55.5,
+          "top": 968.5,
+          "right": 768,
+          "bottom": 1024,
+          "left": 0
+        },
+        "overlap": false,
+        "hasOverflow": false,
+        "buttons": [
+          {
+            "text": "Overview",
+            "visible": true
+          },
+          {
+            "text": "AQI",
+            "visible": true
+          },
+          {
+            "text": "SmartDay",
+            "visible": true
+          },
+          {
+            "text": "Assistant",
+            "visible": true
+          },
+          {
+            "text": "More",
+            "visible": true
+          }
+        ],
+        "assistantClicked": true,
+        "moreClicked": true,
+        "screenshot": "post-fix-tablet-768x1024.png"
+      }
+    }
+  }
+}
