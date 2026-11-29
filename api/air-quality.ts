@@ -1,16 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
-import { checkRateLimit } from './lib/rateLimiter.ts';
-
-const requiredCoord = (min: number, max: number) =>
-  z.preprocess(
-    (val) =>
-      val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
-        ? undefined
-        : val,
-    z.coerce.number().finite().min(min).max(max)
-  );
+import { calculateFreshness, guardRequest, requiredCoord } from './lib/http.ts';
 
 const AirQualityQuerySchema = z.object({
   latitude: requiredCoord(-90, 90),
@@ -51,21 +42,6 @@ interface OpenMeteoAirQualityResponse {
   hourly?: OpenMeteoHourlyAqi;
 }
 
-function calculateFreshness(dataTimestamp: string | null | undefined): 'fresh' | 'aging' | 'stale' | 'unavailable' {
-  if (!dataTimestamp) return 'unavailable';
-  try {
-    const dataTime = new Date(dataTimestamp).getTime();
-    const now = Date.now();
-    const diffHours = (now - dataTime) / (1000 * 60 * 60);
-
-    if (diffHours < 3) return 'fresh';
-    if (diffHours < 8) return 'aging';
-    return 'stale';
-  } catch {
-    return 'unavailable';
-  }
-}
-
 function isIndianSubcontinent(lat: number, lon: number): boolean {
   return lat >= 6.5 && lat <= 37.5 && lon >= 68.0 && lon <= 97.5;
 }
@@ -75,13 +51,14 @@ function isEuropeanDomain(lat: number, lon: number): boolean {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== 'GET') {
-    return sendError(res, 405, 'Method not allowed. Use GET.');
-  }
-
-  const rate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 });
-  if (!rate.allowed) {
-    return sendError(res, 429, 'Rate limit exceeded. Please wait a moment before refreshing air quality data.');
+  if (
+    !guardRequest(req, res, {
+      method: 'GET',
+      rateLimitMessage:
+        'Rate limit exceeded. Please wait a moment before refreshing air quality data.',
+    })
+  ) {
+    return;
   }
 
   const params = parseQueryParams(req);

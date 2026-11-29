@@ -36,121 +36,18 @@ import {
 } from '@/components/ui';
 
 // ---------------------------------------------------------------------------
-// Constants
+// Constants & Helpers
 // ---------------------------------------------------------------------------
 
-const PRESET_CITIES: Array<{ name: string; region: string; lat: number; lon: number; timezone: string }> = [
-  { name: 'Kolkata', region: 'West Bengal, India', lat: 22.5726, lon: 88.3639, timezone: 'Asia/Kolkata' },
-  { name: 'New Delhi', region: 'India (Smog Belt)', lat: 28.6139, lon: 77.209, timezone: 'Asia/Kolkata' },
-  { name: 'London', region: 'United Kingdom', lat: 51.5074, lon: -0.1278, timezone: 'Europe/London' },
-  { name: 'Paris', region: 'France', lat: 48.8566, lon: 2.3522, timezone: 'Europe/Paris' },
-  { name: 'New York', region: 'United States', lat: 40.7128, lon: -74.006, timezone: 'America/New_York' },
-];
-
-const WHO_GUIDELINES: Record<string, { guideline: string; label: string }> = {
-  pm2_5: { guideline: '15 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-  pm10: { guideline: '45 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-  nitrogen_dioxide: { guideline: '25 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-  ozone: { guideline: '100 µg/m³ (8h avg)', label: 'WHO Benchmark' },
-  sulphur_dioxide: { guideline: '40 µg/m³ (24h avg)', label: 'WHO Benchmark' },
-  carbon_monoxide: { guideline: '4 mg/m³ (24h avg)', label: 'WHO Benchmark' },
-};
-
-// ---------------------------------------------------------------------------
-// Pure helper functions (module scope — not inside the component)
-// ---------------------------------------------------------------------------
-
-function getCpcbErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) return 'An unexpected error occurred.';
-  const msg = error.message;
-  if (msg.includes('401') || msg.toLowerCase().includes('api key') || msg.toLowerCase().includes('unauthorized')) {
-    return 'Authentication failed — the CPCB API key is invalid or missing. Contact the administrator.';
-  }
-  if (msg.includes('403')) {
-    return 'Access denied — the CPCB service rejected the request (HTTP 403).';
-  }
-  if (msg.includes('400')) {
-    return 'Invalid request — check city name or coordinates (HTTP 400).';
-  }
-  if (msg.includes('429')) {
-    return 'Rate limit exceeded — too many requests. Please try again in a minute.';
-  }
-  if (msg.includes('500') || msg.includes('502') || msg.includes('503')) {
-    return 'Server error — the CPCB upstream service is temporarily unavailable.';
-  }
-  if (msg.includes('timeout') || msg.includes('TIMEOUT')) {
-    return 'Request timed out — check your network connectivity and retry.';
-  }
-  if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed to fetch')) {
-    return 'Network error — could not reach the CPCB service. Check your internet connection.';
-  }
-  return 'Failed to load CPCB ground station data. Please retry.';
-}
-
-type FreshnessValue = 'fresh' | 'aging' | 'stale' | 'unavailable';
-
-function getFreshnessBadgeTone(freshness: FreshnessValue): 'emerald' | 'amber' | 'rose' | 'slate' {
-  switch (freshness) {
-    case 'fresh': return 'emerald';
-    case 'aging': return 'amber';
-    case 'stale': return 'rose';
-    case 'unavailable': return 'slate';
-  }
-}
-
-function getFreshnessLabel(freshness: FreshnessValue): string {
-  switch (freshness) {
-    case 'fresh': return 'Fresh (< 2 hrs)';
-    case 'aging': return 'Aging (2–4 hrs)';
-    case 'stale': return 'Stale (≥ 4 hrs)';
-    case 'unavailable': return 'Unavailable';
-  }
-}
-
-function formatObservationTime(lastUpdate: string): string {
-  try {
-    const d = new Date(lastUpdate);
-    if (isNaN(d.getTime())) return lastUpdate;
-    return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true });
-  } catch {
-    return lastUpdate;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Sub-components
-// ---------------------------------------------------------------------------
-
-function CpcbStationSkeleton() {
-  return (
-    <div className="animate-pulse space-y-4">
-      {/* Station selector pills skeleton */}
-      <div className="space-y-1.5">
-        <div className="h-4 w-40 rounded bg-slate-200 dark:bg-slate-700" />
-        <div className="flex flex-wrap gap-2">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-7 w-28 rounded-lg bg-slate-200 dark:bg-slate-700" />
-          ))}
-        </div>
-      </div>
-      {/* Station detail card skeleton */}
-      <div className="p-4 rounded-xl border border-[var(--border-subtle)] space-y-3">
-        <div className="flex justify-between">
-          <div className="space-y-2">
-            <div className="h-4 w-48 rounded bg-slate-200 dark:bg-slate-700" />
-            <div className="h-3 w-72 rounded bg-slate-200 dark:bg-slate-700" />
-          </div>
-          <div className="h-6 w-24 rounded bg-slate-200 dark:bg-slate-700" />
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mt-2">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-24 rounded-xl bg-slate-200 dark:bg-slate-700" />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+import { PRESET_CITIES } from '@/lib/locations';
+import {
+  CpcbStationSkeleton,
+  formatObservationTime,
+  getCpcbErrorMessage,
+  getFreshnessBadgeTone,
+  getFreshnessLabel,
+  WHO_GUIDELINES,
+} from './airQualityHelpers';
 
 // ---------------------------------------------------------------------------
 // Main component

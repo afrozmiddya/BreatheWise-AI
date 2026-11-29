@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -172,12 +172,12 @@ export function FamilyPage() {
     [isCpcbStation, nearestStation, aqiData, weatherData, household.preferredAqiScale, familyProfile]
   );
 
+  const alertHistoryRef = useRef(alertHistory);
+  alertHistoryRef.current = alertHistory;
+
   const currentAlerts = useMemo(() => {
     if (!location) return [];
-    return generateFamilyAlerts(evaluation, alertHistory);
-    // Intentionally omit alertHistory from dependencies to avoid re-running on mark-read;
-    // recovery checks compare against previous alerts captured before this evaluation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return generateFamilyAlerts(evaluation, alertHistoryRef.current);
   }, [evaluation, location]);
 
   // Append newly generated alerts to real alert history without duplicating IDs

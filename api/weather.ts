@@ -1,16 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
-import { checkRateLimit } from './lib/rateLimiter.ts';
-
-const requiredCoord = (min: number, max: number) =>
-  z.preprocess(
-    (val) =>
-      val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
-        ? undefined
-        : val,
-    z.coerce.number().finite().min(min).max(max)
-  );
+import { calculateFreshness, guardRequest, requiredCoord } from './lib/http.ts';
 
 const WeatherQuerySchema = z.object({
   latitude: requiredCoord(-90, 90),
@@ -54,26 +45,15 @@ interface OpenMeteoWeatherResponse {
   };
 }
 
-function calculateFreshness(timestamp: string | null | undefined): 'fresh' | 'aging' | 'stale' | 'unavailable' {
-  if (!timestamp) return 'unavailable';
-  try {
-    const diffHours = (Date.now() - new Date(timestamp).getTime()) / (1000 * 60 * 60);
-    if (diffHours < 2) return 'fresh';
-    if (diffHours < 6) return 'aging';
-    return 'stale';
-  } catch {
-    return 'unavailable';
-  }
-}
-
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== 'GET') {
-    return sendError(res, 405, 'Method not allowed. Use GET.');
-  }
-
-  const rate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 });
-  if (!rate.allowed) {
-    return sendError(res, 429, 'Rate limit exceeded. Please wait a moment before requesting weather data.');
+  if (
+    !guardRequest(req, res, {
+      method: 'GET',
+      rateLimitMessage:
+        'Rate limit exceeded. Please wait a moment before requesting weather data.',
+    })
+  ) {
+    return;
   }
 
   const params = parseQueryParams(req);

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import airQualityHandler from '../air-quality.ts';
+import assistantHandler from '../assistant.ts';
 import cpcbAirQualityHandler from '../cpcb-air-quality.ts';
 import geocodeHandler from '../geocode.ts';
 import stationsHandler from '../stations.ts';
@@ -8,6 +9,7 @@ import { sendError } from './cors.ts';
 
 const handlers = new Map([
   ['/api/air-quality', airQualityHandler],
+  ['/api/assistant', assistantHandler],
   ['/api/cpcb-air-quality', cpcbAirQualityHandler],
   ['/api/geocode', geocodeHandler],
   ['/api/stations', stationsHandler],

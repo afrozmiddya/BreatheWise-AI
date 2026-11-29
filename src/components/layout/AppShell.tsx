@@ -194,7 +194,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
 
-        <footer className="border-t border-[var(--border-subtle)] px-4 py-4 sm:px-6 lg:px-8 text-xs text-slate-500 dark:text-slate-400 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+        <footer className="border-t border-[var(--border-subtle)] px-4 pt-4 pb-20 lg:pb-4 sm:px-6 lg:px-8 text-xs text-slate-500 dark:text-slate-400 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <span>{DATA_ATTRIBUTION.medicalDisclaimer}</span>
           <span>{DATA_ATTRIBUTION.openMeteo}</span>
         </footer>
@@ -256,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile Bottom Quick Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden items-center justify-around border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 py-1.5"
+        className="fixed bottom-0 inset-x-0 z-50 flex lg:hidden items-center justify-around border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pl-2 pr-14 py-1.5"
       >
         {mobilePrimaryItems.map((item) => {
           const Icon = NAV_ICONS[item.id] ?? LayoutDashboard;

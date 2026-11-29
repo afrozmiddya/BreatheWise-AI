@@ -2,19 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { parseQueryParams, sendError, sendJson } from './lib/cors.ts';
 import { isIndianCoordinates, isUkCoordinates } from './lib/geo.ts';
-import { checkRateLimit } from './lib/rateLimiter.ts';
+import { guardRequest, requiredCoord } from './lib/http.ts';
 import { fetchCpcbDiscovery, CpcbUpstreamError } from './cpcb-air-quality.ts';
 import { fetchUkAirStations } from './lib/uk-air.ts';
 import type { GroundStationReading, StationDiscoveryResponse } from '../src/types/monitoring.ts';
-
-const requiredCoord = (min: number, max: number) =>
-  z.preprocess(
-    (val) =>
-      val === null || val === undefined || (typeof val === 'string' && val.trim() === '')
-        ? undefined
-        : val,
-    z.coerce.number().finite().min(min).max(max)
-  );
 
 const StationsQuerySchema = z.object({
   latitude: requiredCoord(-90, 90),
@@ -24,17 +15,14 @@ const StationsQuerySchema = z.object({
 });
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== 'GET') {
-    return sendError(res, 405, 'Method not allowed. Use GET.');
-  }
-
-  const rate = checkRateLimit(req, { maxRequests: 60, windowMs: 60_000 });
-  if (!rate.allowed) {
-    return sendError(
-      res,
-      429,
-      'Rate limit exceeded. Please wait a moment before requesting station discovery.'
-    );
+  if (
+    !guardRequest(req, res, {
+      method: 'GET',
+      rateLimitMessage:
+        'Rate limit exceeded. Please wait a moment before requesting station discovery.',
+    })
+  ) {
+    return;
   }
 
   const queryParams = parseQueryParams(req);
